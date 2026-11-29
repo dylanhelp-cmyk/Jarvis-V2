@@ -8,7 +8,7 @@ import sys
 import time
 import unicodedata
 from array import array
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 import aiohttp
 
@@ -24,6 +24,7 @@ CANCEL_CLOSE_TIMEOUT = 0.5
 BACKEND_TIMEOUT = 60
 POLL_INTERVAL = 0.25
 MAX_CLIP_BYTES = 256_000
+GREETING_TIMEOUT = 20
 END_TOOL = {
     "type": "function",
     "name": "end_conversation",
@@ -102,10 +103,18 @@ async def _start(ws, config):
         raise LiveError("OpenAI Live session startup timed out.") from exc
     if started.get("type") != "session.started" or not started.get("session", {}).get("id"):
         raise LiveError("OpenAI Live did not acknowledge session startup.")
-    return started["session"]
+    session = started["session"]
+    resolved = session.get("audio") or {}
+    voice = (resolved.get("output") or {}).get("voice")
+    audio_format = resolved.get("format") or {}
+    if (voice is not None and voice != config["audio"]["output"]["voice"]
+            or audio_format and (audio_format.get("type"), audio_format.get("rate")) != ("audio/pcm", RATE)):
+        await _finish(ws)
+        raise LiveError("OpenAI Live did not accept the configured voice or PCM format.")
+    return session
 
 
-async def _finish(ws, on_event=None, timeout=None):
+async def _finish(ws, record_usage=None, timeout=None):
     # After the sole receive loop has stopped, drain the protocol's terminal event.
     # A missing usage receipt does not change a user-requested or idle end reason.
     try:
@@ -113,9 +122,9 @@ async def _finish(ws, on_event=None, timeout=None):
             await ws.send_json({"type": "session.close"})
             while True:
                 event = await _receive(ws)
+                if record_usage:
+                    await record_usage(event)
                 if event.get("type") == "session.closed":
-                    if on_event and isinstance(event.get("usage"), dict):
-                        await on_event("usage", event["usage"])
                     return True
     except (TimeoutError, LiveError, aiohttp.ClientError, ConnectionError):
         return False
@@ -153,8 +162,9 @@ async def _send_microphone(ws, microphone):
         frame = await microphone.get()
         if not frame or len(frame) % 2:
             raise LiveError("The Voice PE supplied an incomplete PCM frame.")
-        if microphone.qsize():
-            await asyncio.sleep(max(0, deadline - time.monotonic()))
+        delay = deadline - time.monotonic()
+        if delay > 0:
+            await asyncio.sleep(delay)
         await ws.send_json({"type": "session.input_audio.append", "audio": base64.b64encode(frame).decode("ascii")})
         deadline = time.monotonic() + len(frame) / BYTES_PER_SECOND / 1.25
 
@@ -255,15 +265,27 @@ class _Delegations:
                 self.pending.pop(key, None)
 
 
-async def run_live(*, settings, assist, device_id, microphone, send_audio, on_event, last_activity, playback_busy):
-    """Run one paid session. The caller owns the bounded, pre-wake-safe input queue."""
-    try:
-        async with asyncio.timeout(START_TIMEOUT):
-            context, schemas = await assist.discover(device_id)
-    except TimeoutError as exc:
-        raise LiveError("Home Assistant Assist discovery timed out.") from exc
+@asynccontextmanager
+async def _prepare(settings, assist, device_id):
+    # Negotiate TLS/WebSocket while Core discovers this device's current Assist tools.
+    # Both prerequisites must succeed before the first application frame, session.start.
+    async with AsyncExitStack() as stack:
+        socket = asyncio.create_task(stack.enter_async_context(_connect(settings["api_key"])))
+        discovery = asyncio.create_task(assist.discover(device_id))
+        try:
+            async with asyncio.timeout(START_TIMEOUT):
+                ws, (context, schemas) = await asyncio.gather(socket, discovery)
+        except TimeoutError as exc:
+            raise LiveError("Preparing the OpenAI connection and Home Assistant tools timed out.") from exc
+        finally:
+            for task in (socket, discovery):
+                task.cancel()
+            await asyncio.gather(socket, discovery, return_exceptions=True)
+        yield ws, context, schemas
+
+
+def _conversation_config(settings, context, schemas):
     config = _config(settings)
-    schemas = [*schemas, END_TOOL]
     config.update({
         "instructions": (
             settings["personality"] + "\nThe device already played your greeting. Wait for the user's request. "
@@ -281,31 +303,59 @@ async def run_live(*, settings, assist, device_id, microphone, send_audio, on_ev
             "tools": schemas, "tool_choice": "auto", "parallel_tool_calls": False,
         }},
     })
-    async with _connect(settings["api_key"]) as ws:
-        session = await _start(ws, config)
+    return config
+
+
+async def run_live(*, settings, assist, device_id, microphone, send_audio, on_event, last_activity, playback_busy):
+    """Run one paid session. The caller owns the bounded, pre-wake-safe input queue."""
+    async with _prepare(settings, assist, device_id) as (ws, context, schemas):
+        schemas = [*schemas, END_TOOL]
+        session = await _start(ws, _conversation_config(settings, context, schemas))
         tools = _Delegations(assist, device_id, {tool["name"] for tool in schemas}, on_event)
         finalized = False
+        reported_responses = set()
+        provider_reason = None
+
+        async def record_usage(event):
+            nonlocal provider_reason
+            kind = event["type"]
+            if kind == "session.closed":
+                provider_reason = event.get("reason")
+            if kind in {"session.closed", "session.usage.updated"} and isinstance(event.get("usage"), dict):
+                await on_event("usage", event["usage"])
+            if kind == "response.event" and event["event"].get("type") == "response.completed":
+                response = event["event"]["response"]
+                response_id = response.get("id")
+                if response_id and response_id not in reported_responses and isinstance(response.get("usage"), dict):
+                    reported_responses.add(response_id)
+                    await on_event("backend_usage", {
+                        "response_id": response_id, "model": response.get("model") or BACKEND,
+                        "usage": response["usage"],
+                    })
 
         async def receive():
             nonlocal finalized
             while True:
                 event = await _receive(ws)
                 kind = event.get("type")
+                await record_usage(event)
                 if kind == "session.output_audio.delta":
                     pcm = _pcm(event)
                     if pcm:
-                        await send_audio(pcm)
+                        if _voice_bounds(pcm):
+                            tools.last_activity = time.monotonic()
+                        try:
+                            async with asyncio.timeout(2):
+                                await send_audio(pcm)
+                        except TimeoutError as exc:
+                            raise LiveError("The Voice PE could not accept live playback in time.") from exc
                 elif kind in {"response.event", "session.delegation.created"}:
                     tools.accept(event)
                 elif kind in {"session.input_transcript.delta", "session.output_transcript.delta"} and event.get("delta"):
                     # Supplement the PE's physical speech/playback signals without storing transcript text.
                     tools.last_activity = time.monotonic()
-                elif kind == "session.usage.updated":
-                    await on_event("usage", event["usage"])
                 elif kind == "session.closed":
                     finalized = True
-                    if isinstance(event.get("usage"), dict):
-                        await on_event("usage", event["usage"])
                     raise LiveError("OpenAI Live ended the conversation. Wake Jarvis to start again.")
 
         async def idle():
@@ -322,21 +372,24 @@ async def run_live(*, settings, assist, device_id, microphone, send_audio, on_ev
         try:
             await on_event("ready", {"session_id": session["id"]})
             reason = await _race(receive(), _send_microphone(ws, microphone), tools.work(ws), idle())
-            finalized = await _finish(ws, on_event)
+            finalized = await _finish(ws, record_usage)
             return reason
         except asyncio.CancelledError:
             reason = "cancelled"
             # The owner ends physical audio immediately. Take a bounded opportunity
             # to collect the final receipt without delaying the next local wake.
             if not ws.closed and not finalized:
-                finalized = await _finish(ws, on_event, CANCEL_CLOSE_TIMEOUT)
+                finalized = await _finish(ws, record_usage, CANCEL_CLOSE_TIMEOUT)
             raise
         except Exception:
             if not ws.closed and not finalized:
-                finalized = await _finish(ws, on_event)
+                finalized = await _finish(ws, record_usage)
             raise
         finally:
-            await on_event("closed", {"reason": reason, "finalized": finalized})
+            details = {"reason": reason, "finalized": finalized}
+            if provider_reason:
+                details["provider_reason"] = provider_reason
+            await on_event("closed", details)
 
 
 def _words(text):
@@ -369,7 +422,7 @@ async def render_greeting(settings):
     instruction = "Say only this greeting immediately, exactly once, then remain silent: " + json.dumps(phrase)
     config.update({
         "instructions": settings["personality"],
-        "input": [{"role": "developer", "content": [{"type": "input_text", "text": instruction}]}],
+        "input": [{"type": "message", "role": "developer", "content": [{"type": "input_text", "text": instruction}]}],
         "delegation": {"type": "client"},
     })
     async with _connect(settings["api_key"]) as ws:
@@ -416,7 +469,7 @@ async def render_greeting(settings):
                     raise LiveError("The greeting session ended before the spoken phrase was verified.")
 
         try:
-            async with asyncio.timeout(20):
+            async with asyncio.timeout(GREETING_TIMEOUT):
                 return await _race(silence(), collect())
         except TimeoutError as exc:
             raise LiveError("Could not verify the greeting's words and audio. Try a shorter phrase.") from exc

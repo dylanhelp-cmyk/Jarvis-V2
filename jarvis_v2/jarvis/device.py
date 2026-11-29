@@ -65,6 +65,10 @@ class DeviceHub:
                 await self.peer.ws.close(code=1001, message=b"Reconnected")
             self.peer = peer
             peer.cached = str(hello.get("cache_sha256", ""))
+            for profile in (self.store.data["cache"], row.get("cached_profile", {})):
+                if peer.cached and profile.get("sha256") == peer.cached:
+                    peer.cached_profile = profile.copy()
+                    break
             await ws.send_json(self.config())
             await peer.sync_cache()
             async for msg in ws:
@@ -92,21 +96,25 @@ class Peer:
         self.sid = 0
         self.cached = ""
         self.pending_cache = ""
+        self.cached_profile = {}
+        self.pending_profile = {}
         self.task = None
         self.mic = None
         self.playing = False
         self.last_active = time.monotonic()
         self.woke = 0.0
         self.cache_lock = asyncio.Lock()
+        self.trial = {}
 
     async def sync_cache(self):
         async with self.cache_lock:
             cache = self.hub.store.data["cache"].get("sha256")
-            if self.sid or self.ws.closed or not cache or cache in (self.cached, self.pending_cache):
+            if self.sid or self.ws.closed or not cache or self.pending_cache or cache == self.cached:
                 return
             pcm = self.hub.store.audio()
             if pcm:
                 self.pending_cache = cache
+                self.pending_profile = self.hub.store.data["cache"].copy()
                 await self.ws.send_json({"type": "cache_begin", "sha256": cache, "size": len(pcm)})
                 for offset in range(0, len(pcm), 4096):
                     await self.ws.send_bytes(FRAME.pack(3, 0) + pcm[offset:offset + 4096])
@@ -115,9 +123,13 @@ class Peer:
     async def control(self, event):
         kind = event.get("type")
         sid = event.get("sid")
-        if kind == "cache_ack" and event.get("sha256") == self.pending_cache:
+        if kind == "cache_ack" and self.pending_cache and event.get("sha256") == self.pending_cache:
             self.cached = self.pending_cache
+            self.cached_profile = self.pending_profile
+            self.hub.store.data["devices"][self.device_id]["cached_profile"] = self.cached_profile
+            self.hub.store.save()
             self.pending_cache = ""
+            await self.sync_cache()
         elif kind == "error":
             self.hub.diagnostics["device_error"] = str(event.get("reason", "device error"))[:120]
             if not sid:
@@ -134,6 +146,7 @@ class Peer:
                 return
             self.sid = sid
             self.woke = self.last_active = time.monotonic()
+            self.trial = {"mic_samples": 0, "mic_samples_during_playback": 0, "tool_calls": 0}
             self.playing = False
             self.mic = asyncio.Queue(maxsize=400)
             self.task = asyncio.create_task(self.session(sid))
@@ -144,8 +157,9 @@ class Peer:
                     self.last_active = time.monotonic()
                 if type(event.get("greeting_ms")) in (int, float):
                     self.hub.diagnostics["greeting_ms"] = int(event["greeting_ms"])
+                    self.trial["greeting_ms"] = int(event["greeting_ms"])
             if kind == "end":
-                await self.hangup()
+                await self.hangup(str(event.get("reason", "device_end"))[:40])
                 await self.sync_cache()
 
     async def audio(self, raw):
@@ -156,18 +170,21 @@ class Peer:
             raise ValueError("Invalid mic frame")
         if sid != self.sid:
             return
+        samples = (len(raw) - FRAME.size) // 2
+        self.trial["mic_samples"] += samples
+        if self.playing:
+            self.trial["mic_samples_during_playback"] += samples
         try:
             self.mic.put_nowait(raw[FRAME.size:])
         except asyncio.QueueFull:
             await self.ws.send_json({"type": "end", "sid": sid, "reason": "overrun"})
-            await self.hangup()
+            await self.hangup("overrun")
 
     async def session(self, sid):
         diagnostics = self.hub.diagnostics
         settings = self.hub.store.data["settings"].copy()
-        cache = self.hub.store.data["cache"]
-        if self.cached and cache.get("sha256") == self.cached:
-            settings.update({k: cache[k] for k in ("voice", "greeting")})
+        if self.cached_profile:
+            settings.update({k: self.cached_profile[k] for k in ("voice", "greeting")})
         async def send_audio(pcm):
             if self.sid == sid:
                 for offset in range(0, len(pcm), 640):
@@ -175,9 +192,14 @@ class Peer:
         async def event(kind, details):
             if kind == "ready" and self.sid == sid:
                 diagnostics["startup_ms"] = round(1000 * (time.monotonic() - self.woke))
+                self.trial["startup_ms"] = diagnostics["startup_ms"]
                 await self.ws.send_json({"type": "ready", "sid": sid})
+            elif kind == "tool":
+                self.trial["tool_calls"] += 1
             elif kind == "usage":
                 diagnostics["usage"] = details
+            elif kind == "backend_usage":
+                diagnostics["backend_usage"] = {"model": details.get("model"), "usage": details.get("usage", {})}
             elif kind == "closed":
                 diagnostics["last_closed"] = details
         try:
@@ -192,6 +214,7 @@ class Peer:
         finally:
             self.hub.store.save()
         if self.sid == sid:
+            self.finish_trial(reason or "dismissed")
             self.sid = 0
             self.mic = None
             self.playing = False
@@ -199,7 +222,16 @@ class Peer:
                 await self.ws.send_json({"type": "end", "sid": sid, "reason": reason or "dismissed"})
                 await self.sync_cache()
 
-    async def hangup(self):
+    def finish_trial(self, reason):
+        if self.trial:
+            self.trial.update(reason=reason, duration_ms=round(1000 * (time.monotonic() - self.woke)))
+            history = self.hub.diagnostics.setdefault("recent_wakes", [])
+            history.append(self.trial)
+            del history[:-10]
+            self.trial = {}
+            self.hub.store.save()
+
+    async def hangup(self, reason="disconnect"):
         self.sid = 0
         self.playing = False
         task, self.task = self.task, None
@@ -207,4 +239,5 @@ class Peer:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError, ConnectionError):
                 await task
+        self.finish_trial(reason)
         self.mic = None

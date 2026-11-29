@@ -30,6 +30,16 @@ function display(state, initial = false) {
   el("greetingTime").textContent = d.greeting_ms == null ? "—" : d.greeting_ms + " ms";
   el("cloudTime").textContent = d.startup_ms == null ? "—" : d.startup_ms + " ms";
   el("usage").textContent = d.usage ? JSON.stringify(d.usage) : "—";
+  el("backendUsage").textContent = d.backend_usage ? JSON.stringify(d.backend_usage.usage) : "—";
+  const trials = d.recent_wakes || [];
+  el("wakeHistory").hidden = trials.length === 0;
+  el("trials").replaceChildren(...trials.slice().reverse().map(trial => {
+    const row = document.createElement("li");
+    const wake = trial.greeting_ms == null ? "Wake timing unavailable" : trial.greeting_ms + " ms to speaker";
+    const overlap = ((trial.mic_samples_during_playback || 0) / 16000).toFixed(1);
+    row.textContent = wake + " · " + overlap + " s of mic during playback · " + trial.reason;
+    return row;
+  }));
   el("problem").textContent = state.render_error || d.last_error || d.device_error || "";
   el("retry").hidden = !state.has_key || state.rendering || (!state.render_error && Boolean(state.cache.sha256));
 }

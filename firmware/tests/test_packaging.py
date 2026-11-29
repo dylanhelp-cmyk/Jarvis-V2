@@ -1,0 +1,46 @@
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import wave
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("firmware_build", ROOT / "build.py")
+build = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(build)
+
+
+class FirmwareReleaseTests(unittest.TestCase):
+    def test_release_manifest_distinguishes_factory_and_ota(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            for kind in ("factory", "ota"):
+                (p / f"firmware.{kind}.bin").write_bytes(b"\xe9" + kind.encode())
+            out = p / "dist"
+            build.package(p, out, "1.2.3")
+            manifest = json.loads((out / "jarvis-voice-pe.manifest.json").read_text())
+            target = manifest["builds"][0]
+            self.assertEqual(target["chipFamily"], "ESP32-S3")
+            self.assertEqual(target["parts"][0]["offset"], 0)
+            for rec, kind in ((target["parts"][0], "factory"), (target["ota"], "ota")):
+                name = f"jarvis-voice-pe.{kind}.bin"
+                self.assertTrue(rec["path"].endswith(f"/releases/download/v1.2.3/{name}"))
+                self.assertEqual(rec["sha256"], hashlib.sha256((out / name).read_bytes()).hexdigest())
+
+    def test_fallback_audio_matches_wire_format(self):
+        for name in ("greeting", "unavailable"):
+            with wave.open(str(ROOT / "components" / "jarvis_voice" / "assets" / f"{name}.wav"), "rb") as wav:
+                self.assertEqual((wav.getnchannels(), wav.getsampwidth(), wav.getframerate()), (1, 2, 16000))
+                self.assertGreater(wav.getnframes(), 2500)
+                self.assertLess(wav.getnframes(), 128000)
+
+    def test_jarvis_owns_local_wake_and_native_timer_survives(self):
+        config = (ROOT / "jarvis.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("- voice_assistant.start:", config)
+        self.assertIn("channel_0_stage: AEC", config)
+        self.assertIn("channel_1_stage: NS", config)
+        self.assertIn("on_timer_finished:", config)
+        self.assertIn("releases/latest/download/jarvis-voice-pe.manifest.json", config)
+        self.assertNotIn("firmware.esphome.io", config)

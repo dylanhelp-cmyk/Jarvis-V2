@@ -1,0 +1,106 @@
+name: Test and build Jarvis
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: Home Assistant app tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: jarvis_v2/requirements.txt
+      - working-directory: jarvis_v2
+        run: |
+          python -m pip install -r requirements.txt pytest PyYAML
+          python -m pytest -q tests
+      - name: Test firmware asset packaging
+        run: python -m unittest discover -s firmware/tests
+
+  firmware:
+    name: Voice PE firmware
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Compile and package firmware
+        run: |
+          mkdir -p firmware/dist
+          docker run --rm --env GITHUB_REF --volume "$GITHUB_WORKSPACE:/workspace" --workdir /workspace \
+            --entrypoint python ghcr.io/esphome/esphome:2026.6.0 firmware/build.py
+      - name: Verify the release files and generate checksums
+        working-directory: firmware/dist
+        run: |
+          test -s jarvis-voice-pe.factory.bin
+          test -s jarvis-voice-pe.ota.bin
+          test -s jarvis-voice-pe.manifest.json
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "v$(jq -r .version jarvis-voice-pe.manifest.json)" = "$GITHUB_REF_NAME"
+          fi
+          sha256sum jarvis-voice-pe.factory.bin jarvis-voice-pe.ota.bin jarvis-voice-pe.manifest.json > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jarvis-voice-pe
+          path: |
+            firmware/dist/jarvis-voice-pe.factory.bin
+            firmware/dist/jarvis-voice-pe.ota.bin
+            firmware/dist/jarvis-voice-pe.manifest.json
+            firmware/dist/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Publish tagged firmware
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [app, firmware]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: jarvis-voice-pe
+          path: firmware/dist
+      - name: Publish verified assets for this tag
+        working-directory: firmware/dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS
+          assets=(jarvis-voice-pe.factory.bin jarvis-voice-pe.ota.bin jarvis-voice-pe.manifest.json SHA256SUMS)
+          if ! release=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets,isDraft); then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --generate-notes --title "Jarvis V2 $GITHUB_REF_NAME" "${assets[@]}"
+            exit 0
+          fi
+          # Recover partial uploads without overwriting an existing release asset.
+          for file in "${assets[@]}"; do
+            if jq -e --arg name "$file" '.assets[] | select(.name == $name)' <<<"$release" >/dev/null; then
+              gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" -p "$file" -D "$RUNNER_TEMP/published"
+              cmp "$file" "$RUNNER_TEMP/published/$file"
+            else
+              gh release upload "$GITHUB_REF_NAME" "$file" --repo "$GITHUB_REPOSITORY"
+            fi
+          done
+          if jq -e .isDraft <<<"$release" >/dev/null; then
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+          fi

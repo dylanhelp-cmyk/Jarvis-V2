@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import struct
+import time
 import unittest
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, patch
@@ -21,12 +22,14 @@ class Wire:
     def __init__(self, *, finalize=True):
         self.events = asyncio.Queue()
         self.sent = []
+        self.sent_at = []
         self.closed = False
         self.finalize = finalize
         self.changed = asyncio.Event()
 
     async def send_json(self, message):
         self.sent.append(message)
+        self.sent_at.append(time.monotonic())
         if message["type"] == "session.start":
             self.feed({"type": "session.started", "session": {"id": "test-session"}})
         elif message["type"] == "session.close" and self.finalize:
@@ -151,6 +154,77 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
             self.tool_batch([], rid="r2")
             self.assertEqual(await asyncio.wait_for(run, 1), "idle")
 
+    async def test_delayed_startup_audio_is_paced_and_ordered(self):
+        # Twelve frames were captured during startup. They must reach the model
+        # ahead of the next microphone frame, without a single burst at startup.
+        frames = [struct.pack("<h", i) * 320 for i in range(12)]
+        for pcm in frames:
+            self.mic.put_nowait(pcm)
+        run = self.run_session()
+        sent = await self.wire.wait_sent("session.input_audio.append", len(frames))
+        self.assertEqual([base64.b64decode(msg["audio"]) for msg in sent], frames)
+        stamps = [stamp for msg, stamp in zip(self.wire.sent, self.wire.sent_at)
+                  if msg["type"] == "session.input_audio.append"]
+        self.assertGreater(stamps[-1] - stamps[0], 0.14)
+        run.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await run
+
+    async def test_discovery_overlaps_socket_connection_and_cleans_up_on_error(self):
+        connected, discovering, closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        @asynccontextmanager
+        async def connect(_):
+            await discovering.wait()
+            connected.set()
+            try:
+                yield self.wire
+            finally:
+                closed.set()
+        async def discover(_):
+            discovering.set()
+            await connected.wait()
+            raise RuntimeError("Assist discovery failed")
+        self.assist.discover.side_effect = discover
+        with patch.object(live, "_connect", connect):
+            with self.assertRaisesRegex(RuntimeError, "Assist discovery failed"):
+                await asyncio.wait_for(self.run_session(), 1)
+        self.assertTrue(closed.is_set())
+        self.assertEqual(self.wire.sent, [])
+
+    async def test_handshake_failure_cancels_slow_discovery(self):
+        discovering, cancelled = asyncio.Event(), asyncio.Event()
+        @asynccontextmanager
+        async def connect(_):
+            await discovering.wait()
+            raise live.LiveError("Handshake rejected")
+            yield  # pragma: no cover - async context manager protocol
+        async def discover(_):
+            discovering.set()
+            try:
+                await asyncio.Future()
+            finally:
+                cancelled.set()
+        self.assist.discover.side_effect = discover
+        with patch.object(live, "_connect", connect):
+            with self.assertRaisesRegex(live.LiveError, "Handshake rejected"):
+                await asyncio.wait_for(self.run_session(), 1)
+        self.assertTrue(cancelled.is_set())
+        self.assertEqual(self.wire.sent, [])
+
+    async def test_backend_usage_deduplicated_separately_from_voice_seconds(self):
+        run = self.run_session()
+        await asyncio.wait_for(self.ready.wait(), 1)
+        self.wire.feed({"type": "session.usage.updated", "usage": {"seconds": 3}})
+        usage = {"input_tokens": 130, "output_tokens": 19}
+        closure = nested("d1", "response.completed", response={"id": "r1", "usage": usage, "model": "gpt-6-luna"})
+        self.wire.feed(closure)
+        self.wire.feed(closure)
+        self.tool_batch([("stop", "end_conversation", {})], rid="close", delegation="d2")
+        self.assertEqual(await asyncio.wait_for(run, 1), "dismissed")
+        self.assertEqual([d for k, d in self.events if k == "backend_usage"],
+                         [{"response_id": "r1", "model": "gpt-6-luna", "usage": usage}])
+        self.assertEqual([d for k, d in self.events if k == "usage"], [{"seconds": 3}, {"seconds": 2}])
+
     async def test_unknown_tool_and_malformed_arguments_are_not_executed(self):
         run = self.run_session()
         await asyncio.wait_for(self.ready.wait(), 1)
@@ -250,6 +324,12 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         self.wire.feed({"type": "session.closed"})
         with self.assertRaisesRegex(live.LiveError, "before the spoken phrase was verified"):
             await asyncio.wait_for(render, 1)
+
+    async def test_stalled_greeting_times_out_and_closes_paid_session(self):
+        with patch.object(live, "GREETING_TIMEOUT", 0.04):
+            with self.assertRaisesRegex(live.LiveError, "Could not verify"):
+                await asyncio.wait_for(live.render_greeting(SETTINGS), 1)
+        self.assertEqual(self.wire.sent[-1]["type"], "session.close")
 
 
 if __name__ == "__main__":
