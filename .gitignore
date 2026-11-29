@@ -1,0 +1,15 @@
+.venv*/
+.build/
+.cache/
+.pio/
+.esphome/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pyc
+dist/
+.env
+secrets.yaml
+*.pem
+*.key
+*.bin

@@ -1,0 +1,21 @@
+name: Jarvis V2
+slug: jarvis_v2
+description: Full-duplex GPT-Live voice for Home Assistant Voice Preview Edition
+version: "0.1.0"
+url: https://github.com/dylanhelp-cmyk/Jarvis-V2
+arch:
+  - amd64
+startup: application
+boot: auto
+init: false
+homeassistant_api: true
+ingress: true
+ingress_port: 8099
+panel_admin: true
+panel_icon: mdi:waveform
+ports:
+  8765/tcp: 8765
+ports_description:
+  8765/tcp: Paired Voice PE audio over TLS WebSocket
+options: {}
+schema: {}

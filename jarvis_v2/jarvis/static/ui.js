@@ -1,0 +1,77 @@
+const el = id => document.getElementById(id);
+async function api(path, body) {
+  const options = body === undefined ? {} : { method: "POST",
+    headers: {"Content-Type": "application/json", "X-Jarvis-UI": "1"}, body: JSON.stringify(body) };
+  const response = await fetch("api/" + path, options);
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.error || "Request failed (" + response.status + ")");
+  }
+  return response.json();
+}
+function sliders() {
+  el("volValue").textContent = Math.round(100 * el("volume").value) + "%";
+  el("gainValue").textContent = Number(el("mic_gain").value) + "×";
+}
+function display(state, initial = false) {
+  if (initial) {
+    el("voice").replaceChildren(...state.voices.map(v => new Option(v[0].toUpperCase() + v.slice(1), v)));
+    for (const [key, value] of Object.entries(state.settings)) el(key).value = value;
+    el("host").value = state.host;
+    sliders();
+  }
+  el("api_key").placeholder = state.has_key ? "Saved · enter a new key to replace" : "sk-…";
+  el("connection").textContent = state.active ? "In conversation" : state.device ? "Ready" : "Device offline";
+  el("connection").dataset.online = Boolean(state.device);
+  el("deviceStatus").textContent = state.device || "Disconnected";
+  el("cacheStatus").textContent = state.rendering ? "Rendering" : state.cache_loaded ? "On device" :
+    state.cache.sha256 ? "Waiting for device" : "Waiting for verified audio";
+  const d = state.diagnostics;
+  el("greetingTime").textContent = d.greeting_ms == null ? "—" : d.greeting_ms + " ms";
+  el("cloudTime").textContent = d.startup_ms == null ? "—" : d.startup_ms + " ms";
+  el("usage").textContent = d.usage ? JSON.stringify(d.usage) : "—";
+  el("problem").textContent = state.render_error || d.last_error || d.device_error || "";
+  el("retry").hidden = !state.has_key || state.rendering || (!state.render_error && Boolean(state.cache.sha256));
+}
+async function devices() {
+  try {
+    const list = await api("devices");
+    const selected = el("device_id").value;
+    el("device_id").replaceChildren(new Option(list.length ? "Choose a Voice PE" : "Add the PE in ESPHome first", ""),
+      ...list.map(d => new Option(d.name + " · " + d.mac, d.id)));
+    el("device_id").value = list.some(d => d.id === selected) ? selected : "";
+  } catch (error) { el("pairMessage").textContent = error.message; }
+}
+el("volume").addEventListener("input", sliders);
+el("mic_gain").addEventListener("input", sliders);
+el("refresh").addEventListener("click", devices);
+el("settings").addEventListener("submit", async event => {
+  event.preventDefault();
+  const values = Object.fromEntries(new FormData(event.target));
+  for (const name of ["volume", "mic_gain", "idle_timeout"]) values[name] = Number(values[name]);
+  if (!values.api_key) delete values.api_key;
+  el("save").disabled = true;
+  try { display(await api("settings", values)); el("api_key").value = ""; el("saved").textContent = "Saved"; }
+  catch (error) { el("saved").textContent = error.message; }
+  finally { el("save").disabled = false; }
+});
+el("pairing").addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = event.submitter; button.disabled = true;
+  el("pairMessage").textContent = "Pairing over ESPHome…";
+  try { el("pairMessage").textContent = (await api("pair", {
+    device_id: el("device_id").value, host: el("host").value, port: Number(el("port").value) })).message; }
+  catch (error) { el("pairMessage").textContent = error.message; }
+  finally { button.disabled = false; }
+});
+el("retry").addEventListener("click", async () => {
+  try { display(await api("greeting", {})); } catch (error) { el("problem").textContent = error.message; }
+});
+let first = true;
+async function refresh() {
+  try { display(await api("state"), first); first = false; }
+  catch (error) { el("connection").textContent = "App unavailable"; el("problem").textContent = error.message; }
+  finally { setTimeout(refresh, 2500); }
+}
+refresh();
+devices();
