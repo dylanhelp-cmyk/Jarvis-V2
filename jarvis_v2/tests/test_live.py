@@ -24,6 +24,7 @@ class Wire:
         self.sent = []
         self.sent_at = []
         self.closed = False
+        self.started_session = {"id": "test-session"}
         self.finalize = finalize
         self.changed = asyncio.Event()
 
@@ -31,7 +32,7 @@ class Wire:
         self.sent.append(message)
         self.sent_at.append(time.monotonic())
         if message["type"] == "session.start":
-            self.feed({"type": "session.started", "session": {"id": "test-session"}})
+            self.feed({"type": "session.started", "session": self.started_session})
         elif message["type"] == "session.close" and self.finalize:
             self.feed({"type": "session.closed", "usage": {"seconds": 2}})
         self.changed.set()
@@ -330,6 +331,12 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(live.LiveError, "Could not verify"):
                 await asyncio.wait_for(live.render_greeting(SETTINGS), 1)
         self.assertEqual(self.wire.sent[-1]["type"], "session.close")
+
+    async def test_wrong_resolved_voice_cannot_replace_greeting(self):
+        self.wire.started_session["audio"] = {"output": {"voice": "another-voice"}}
+        with self.assertRaisesRegex(live.LiveError, "did not accept the configured voice"):
+            await live.render_greeting(SETTINGS)
+        self.assertEqual([e["type"] for e in self.wire.sent], ["session.start", "session.close"])
 
 
 if __name__ == "__main__":

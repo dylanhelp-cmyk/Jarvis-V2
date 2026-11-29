@@ -9,7 +9,7 @@
 
 ## Verification
 
-Initial bring-up is in progress. A physical test result requires the USB-flashed board, an authenticated OpenAI session and observation in the room. Keep secrets, private audio, home entity names and household network identifiers out of release evidence.
+The public app was installed from its repository on the target HAOS system. Its Ingress API returned the expected settings and enumerated native ESPHome devices. Simulator tests exercise overlapping input and playback, tool dispatch, disconnects, greeting verification and usage receipts. A private 16 MiB backup of the target was captured before installation. Keep secrets, private audio, home entity names and household network identifiers out of release evidence.
 
 | Check | Result |
 | --- | --- |

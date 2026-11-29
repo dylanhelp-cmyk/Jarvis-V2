@@ -47,7 +47,11 @@ def package(build_dir, dist, version):
         "new_install_prompt_erase": False,
         "builds": [{"chipFamily": "ESP32-S3", "parts": [records["factory"]], "ota": records["ota"]}],
     }
-    (dist / f"{PRODUCT}.manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    manifest_path = dist / f"{PRODUCT}.manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    files = [dist / f"{PRODUCT}.{kind}.bin" for kind in ("factory", "ota")] + [manifest_path]
+    checksums = [f"{hashlib.sha256(file.read_bytes()).hexdigest()}  {file.name}\n" for file in files]
+    (dist / "SHA256SUMS").write_bytes("".join(checksums).encode("ascii"))
     return manifest
 
 

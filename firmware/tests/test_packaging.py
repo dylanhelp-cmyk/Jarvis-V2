@@ -28,6 +28,11 @@ class FirmwareReleaseTests(unittest.TestCase):
                 name = f"jarvis-voice-pe.{kind}.bin"
                 self.assertTrue(rec["path"].endswith(f"/releases/download/v1.2.3/{name}"))
                 self.assertEqual(rec["sha256"], hashlib.sha256((out / name).read_bytes()).hexdigest())
+            rows = (out / "SHA256SUMS").read_text().splitlines()
+            self.assertEqual(len(rows), 3)
+            for row in rows:
+                digest, name = row.split("  ", 1)
+                self.assertEqual(digest, hashlib.sha256((out / name).read_bytes()).hexdigest())
 
     def test_fallback_audio_matches_wire_format(self):
         for name in ("greeting", "unavailable"):
@@ -43,4 +48,7 @@ class FirmwareReleaseTests(unittest.TestCase):
         self.assertIn("channel_1_stage: NS", config)
         self.assertIn("on_timer_finished:", config)
         self.assertIn("releases/latest/download/jarvis-voice-pe.manifest.json", config)
+        preview = config.split("    id: preview_firmware", 1)[1].split("  # This is the master mute", 1)[0]
+        self.assertIn("restore_mode: RESTORE_DEFAULT_OFF", preview)
+        self.assertIn("main/firmware/preview-manifest.json", preview)
         self.assertNotIn("firmware.esphome.io", config)

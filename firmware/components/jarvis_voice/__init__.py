@@ -5,7 +5,7 @@ from pathlib import Path
 import esphome.automation as automation
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.components import esp32, media_player, microphone, speaker
+from esphome.components import esp32, media_player, microphone, socket, speaker
 from esphome.const import CONF_ID, CONF_TRIGGER_ID
 from esphome.core import HexInt
 
@@ -25,6 +25,7 @@ CONFIG_SCHEMA = cv.Schema({
         cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(PhaseTrigger),
     }),
 }).extend(cv.COMPONENT_SCHEMA)
+CONFIG_SCHEMA = cv.All(CONFIG_SCHEMA, socket.consume_sockets(1, "jarvis_voice"))
 
 
 async def to_code(config):

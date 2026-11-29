@@ -12,7 +12,13 @@
 
 namespace esphome::jarvis_voice {
 
-using Bytes = std::vector<uint8_t, ExternalRAMAllocator<uint8_t>>;
+// Every instance uses the same ESPHome external-memory preference. State this explicitly for
+// libstdc++'s allocator comparison when atomically swapping verified greeting buffers.
+template<typename T> struct AudioAllocator : ExternalRAMAllocator<T> {
+  using is_always_equal = std::true_type;
+  template<typename U> bool operator==(const AudioAllocator<U> &) const { return true; }
+};
+using Bytes = std::vector<uint8_t, AudioAllocator<uint8_t>>;
 
 class JarvisVoice : public Component {
  public:

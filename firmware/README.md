@@ -11,9 +11,11 @@ python -m unittest discover -s firmware/tests
 python firmware/build.py
 ```
 
-The build verifies the ESP-IDF component lock and writes three assets under `firmware/dist`. Install `jarvis-voice-pe.factory.bin` by USB at offset zero. Use the device's Home Assistant firmware update entity for subsequent releases. The entity checks the latest stable Jarvis release manifest, which identifies a version-specific OTA image. The factory and OTA images have separate checksums. A USB install can require Wi-Fi and API pairing again. The official USB installer restores the stock image. [Voice PE recovery](https://esphome.github.io/home-assistant-voice-pe/)
+The build verifies the ESP-IDF component lock and writes factory and OTA binaries, their release manifest, and `SHA256SUMS` under `firmware/dist`. Install `jarvis-voice-pe.factory.bin` by USB at offset zero. Use the device's Home Assistant firmware update entity for subsequent releases. The entity checks the latest stable Jarvis release manifest, which identifies a version-specific OTA image. A USB install can require Wi-Fi and API pairing again. The official USB installer restores the stock image. [Voice PE recovery](https://esphome.github.io/home-assistant-voice-pe/)
 
 Add the board to Home Assistant through its ESPHome integration before pairing it from the Jarvis app. The device restarts once after first establishing the Home Assistant encryption key. Pairing supplies the device's own WSS URL, certificate authority and bearer token. Credentials are saved together in ESP32 NVS. A factory reset erases them.
+
+For hardware acceptance, turn on the device's **Preview firmware** switch to have the same update entity check the repository's candidate manifest. The candidate points to version-tagged Jarvis release assets. Leave the switch off to follow stable releases.
 
 ## Audio path
 

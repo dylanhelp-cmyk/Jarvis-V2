@@ -14,7 +14,7 @@ Use the hardware mute switch for privacy, the ring to adjust volume, and the cen
 
 ## Hardware and recovery
 
-Use a release's factory binary for USB and its OTA binary for the HA firmware update entity. They have different flash layouts. Keep a copy of any existing custom firmware you need to restore. The [official Voice PE USB installer](https://esphome.github.io/home-assistant-voice-pe/) restores the stock software.
+Use the [USB commissioning guide](tools/USB.md) to verify the release, back up the PE, and install the factory image. Its helper can preserve Wi-Fi and native API credentials when the existing board's partition layout matches the release. Subsequent firmware updates use the OTA image through Home Assistant. The [official Voice PE USB installer](https://esphome.github.io/home-assistant-voice-pe/) restores the stock software.
 
 ## Development
 
