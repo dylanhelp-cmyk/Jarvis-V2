@@ -39,7 +39,7 @@ esphome:
   name: home-assistant-voice
   project:
     name: Nabu Casa.Home Assistant Voice PE
-    version: "0.1.0"
+    version: "0.1.1"
   friendly_name: Home Assistant Voice
   name_add_mac_suffix: true
   min_version: 2026.6.0
@@ -50,6 +50,7 @@ esphome:
       - script.execute: control_leds
       - delay: 1s
       - switch.turn_on: internal_speaker_amp
+      - lambda: id(jarvis).set_muted(id(hardware_mute_switch).state || id(i2s_mics).get_mute_state());
       # If after 10 minutes, the device is still initializing (It did not yet connect to Home Assistant), turn off the init_in_progress variable and run the script to refresh the LED status
       - delay: 10min
       - if:
@@ -249,7 +250,7 @@ switch:
           condition:
             binary_sensor.is_off: hardware_mute_switch
           then:
-            - lambda: id(jarvis).end_local("muted");
+            - lambda: id(jarvis).set_muted(true);
             - microphone.mute:
     turn_off_action:
       - if:
@@ -257,6 +258,7 @@ switch:
             binary_sensor.is_off: hardware_mute_switch
           then:
             - microphone.unmute:
+            - lambda: id(jarvis).set_muted(false);
     on_turn_on:
       - script.execute: control_leds
     on_turn_off:
@@ -559,7 +561,7 @@ binary_sensor:
     internal: true
     pin: GPIO3
     on_press:
-      - lambda: id(jarvis).end_local("muted");
+      - lambda: id(jarvis).set_muted(true);
       # Play mute on sound only if software mute isn't enabled
       - if:
           condition:
@@ -574,7 +576,7 @@ binary_sensor:
           id: play_sound
           priority: false
           sound_file: "mute_switch_off_sound"
-      - microphone.unmute:
+      - lambda: id(jarvis).set_muted(id(i2s_mics).get_mute_state());
   # Audio Jack Plugged sensor
   - platform: gpio
     id: jack_plugged

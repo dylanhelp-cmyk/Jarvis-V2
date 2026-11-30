@@ -10,8 +10,6 @@ import shutil
 import subprocess
 import sys
 
-import yaml
-
 ROOT = Path(__file__).resolve().parent
 NODE = "home-assistant-voice"
 PRODUCT = "jarvis-voice-pe"
@@ -56,6 +54,8 @@ def package(build_dir, dist, version):
 
 
 def main():
+    import yaml
+
     if importlib.metadata.version("esphome") != ESPHOME:
         raise SystemExit(f"Install esphome=={ESPHOME} or use ghcr.io/esphome/esphome:{ESPHOME}")
     config = ROOT / "jarvis.yaml"

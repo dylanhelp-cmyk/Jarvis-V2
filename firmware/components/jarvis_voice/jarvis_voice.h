@@ -5,6 +5,7 @@
 #include "esphome/components/media_player/media_player.h"
 #include "esphome/components/microphone/microphone.h"
 #include "esphome/components/speaker/speaker.h"
+#include "mic_buffer.h"
 #include <esp_websocket_client.h>
 #include <atomic>
 #include <deque>
@@ -32,6 +33,7 @@ class JarvisVoice : public Component {
   bool active() const { return sid_ != 0; }
   void wake();
   void end_local(const char *reason);
+  void set_muted(bool muted);
   CallbackManager<void(int)> phase_changed;
 
  private:
@@ -68,12 +70,11 @@ class JarvisVoice : public Component {
   Bytes fragment_;
   int fragment_opcode_{};
   uint32_t sid_{};
-  std::atomic<uint32_t> capture_sid_{};
   std::atomic<float> mic_gain_{4.0f};
   std::atomic<uint32_t> last_speech_ms_{};
   std::mutex mic_mutex_;
   Bytes mic_ring_;
-  size_t mic_read_{}, mic_length_{};
+  MicBuffer capture_buffer_;
   std::deque<Bytes> output_;
   size_t output_bytes_{}, output_offset_{};
   Clip fallback_{}, unavailable_{}, clip_{};

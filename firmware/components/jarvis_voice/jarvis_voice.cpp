@@ -76,6 +76,7 @@ void JarvisVoice::setup() {
     });
   }
   mic_ring_.resize(MIC_CAPACITY);
+  capture_buffer_.attach(mic_ring_.data(), mic_ring_.size());
   mic_->add_data_callback([this](const auto &raw) { capture(raw); });
   speaker_->add_audio_output_callback([this](uint32_t n, int64_t timestamp) { rendered(n, timestamp); });
   speaker_->set_audio_stream_info(audio::AudioStreamInfo(16, 1, 16000));
@@ -255,6 +256,11 @@ void JarvisVoice::set_clip(Clip clip, bool greeting) {
 
 void JarvisVoice::wake() {
   if (active() || mic_->get_mute_state()) return;
+  {
+    std::lock_guard<std::mutex> lock(mic_mutex_);
+    if (capture_buffer_.muted()) return;
+    if (connected_ && !capture_buffer_.begin()) return;
+  }
   if (!connected_) {
     set_phase(11);
     set_clip(unavailable_, false);
@@ -269,7 +275,6 @@ void JarvisVoice::wake() {
   last_speech_ms_.store(0);
   activity_ms_ = 0; old_playing_ = false; old_speaking_ = false; ready_ = false;
   pending_size_ = 0; pending_hash_.clear(); pending_.clear();
-  capture_sid_.store(sid_);
   mic_->start();
   set_clip(cache_.empty() ? fallback_ : Clip{cache_.data(), cache_.size()}, true);
   set_phase(2);
@@ -281,8 +286,19 @@ void JarvisVoice::end_local(const char *reason) {
   if (active()) reset_session(reason, true);
 }
 
+void JarvisVoice::set_muted(bool muted) {
+  {
+    std::lock_guard<std::mutex> lock(mic_mutex_);
+    capture_buffer_.set_muted(muted);
+  }
+  if (muted) end_local("muted");
+}
+
 void JarvisVoice::reset_session(const char *reason, bool notify) {
-  capture_sid_.store(0);
+  {
+    std::lock_guard<std::mutex> lock(mic_mutex_);
+    capture_buffer_.end();
+  }
   if (notify) {
     auto msg = json::build_json([&](JsonObject obj) {
       obj["type"] = "end"; obj["sid"] = sid_; obj["reason"] = reason;
@@ -291,10 +307,6 @@ void JarvisVoice::reset_session(const char *reason, bool notify) {
   }
   mic_->stop();
   sid_ = 0; ready_ = false;
-  {
-    std::lock_guard<std::mutex> lock(mic_mutex_);
-    mic_length_ = mic_read_ = 0;
-  }
   output_.clear(); output_offset_ = output_bytes_ = 0;
   clip_ = {};
   wait_for_stop_ = true;
@@ -309,30 +321,13 @@ void JarvisVoice::reset_session(const char *reason, bool notify) {
 }
 
 void JarvisVoice::capture(const std::vector<uint8_t> &raw) {
-  const uint32_t sid = capture_sid_.load();
-  if (!sid) return;
-  const size_t frames = raw.size() / 8;  // Stock dual-channel I2S, signed 32-bit, channel 0 is the AEC tap.
-  const float gain = mic_gain_.load() / 65536.0f;
-  int64_t energy = 0;
   std::lock_guard<std::mutex> lock(mic_mutex_);
-  if (sid != capture_sid_.load()) return;
-  if (frames * 2 > MIC_CAPACITY - mic_length_) {
+  bool speaking;
+  if (!capture_buffer_.append(raw.data(), raw.size(), mic_gain_.load(), speaking)) {
     fault_.store(true);
     return;
   }
-  size_t dst = (mic_read_ + mic_length_) % MIC_CAPACITY;
-  for (size_t i = 0; i < frames; ++i) {
-    int32_t input;
-    memcpy(&input, raw.data() + i * 8, sizeof(input));
-    const auto sample = static_cast<int16_t>(std::clamp(input * gain, -32768.0f, 32767.0f));
-    mic_ring_[dst++] = uint8_t(sample);
-    mic_ring_[dst++] = uint8_t(uint16_t(sample) >> 8);
-    if (dst == MIC_CAPACITY) dst = 0;
-    energy += int32_t(sample) * sample;
-  }
-  mic_length_ += frames * 2;
-  // Activity only controls the idle timer. Every captured sample passes through, including silence.
-  if (frames && energy > int64_t(frames) * 160 * 160) last_speech_ms_.store(millis());
+  if (speaking) last_speech_ms_.store(millis());
 }
 
 void JarvisVoice::pump_microphone() {
@@ -340,12 +335,7 @@ void JarvisVoice::pump_microphone() {
   for (unsigned i = 0; i < 8 && active(); ++i) {
     {
       std::lock_guard<std::mutex> lock(mic_mutex_);
-      if (mic_length_ < FRAME) return;
-      const size_t first = std::min(FRAME, MIC_CAPACITY - mic_read_);
-      memcpy(frame + 5, mic_ring_.data() + mic_read_, first);
-      memcpy(frame + 5 + first, mic_ring_.data(), FRAME - first);
-      mic_read_ = (mic_read_ + FRAME) % MIC_CAPACITY;
-      mic_length_ -= FRAME;
+      if (!capture_buffer_.take(frame + 5, FRAME)) return;
     }
     if (esp_websocket_client_send_bin(ws_, reinterpret_cast<char *>(frame), sizeof(frame), pdMS_TO_TICKS(100)) != sizeof(frame)) {
       fault_.store(true);
