@@ -12,6 +12,8 @@ Jarvis connects a Home Assistant Voice Preview Edition to GPT-Live 1.1. Say **He
 
 Use the hardware mute switch for privacy, the ring to adjust volume, and the center button to end a conversation. Inactivity closes a session after 30 seconds by default. The next wake starts fresh. Edit the greeting and select a voice in the app. The last verified clip remains available during rendering.
 
+**Preferred speaker volume** sets the onboard speaker level to restore when the PE reconnects. **Current speaker volume** shows the level reported by the device. **Maximum voice boost** adjusts the greeting and Jarvis's replies independently of timer chimes and other media. Use **0 dB** for the original voice level. To try a native timer, say “Hey Jarvis, set a timer for ten seconds.” When the chime rings, press the center button to stop it.
+
 ## Hardware and recovery
 
 Use the [USB commissioning guide](tools/USB.md) to verify the release, back up the PE, and install the factory image. Its helper can preserve Wi-Fi and native API credentials when the existing board's partition layout matches the release. Subsequent firmware updates use the OTA image through Home Assistant. The [official Voice PE USB installer](https://esphome.github.io/home-assistant-voice-pe/) restores the stock software.
