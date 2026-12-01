@@ -15,7 +15,9 @@ The build verifies the ESP-IDF component lock and writes factory and OTA binarie
 
 Add the board to Home Assistant through its ESPHome integration before pairing it from the Jarvis app. The device restarts once after first establishing the Home Assistant encryption key. Pairing supplies the device's own WSS URL, certificate authority and bearer token. Credentials are saved together in ESP32 NVS. A factory reset erases them.
 
-For hardware acceptance, turn on the device's **Preview firmware** switch to have the same update entity check the repository's candidate manifest. The candidate points to version-tagged Jarvis release assets. Leave the switch off to follow stable releases.
+For hardware acceptance, turn on the device's **Preview firmware** switch. From firmware 0.1.2, both preview and stable manifests use direct GitHub raw URLs. Each tagged release publishes the OTA binary under `releases/vX.Y.Z/` on the `firmware-assets` branch. The workflow pins the manifest to the artifact commit and compares the direct HTTP response with the compiled binary before publishing the GitHub prerelease and advancing preview. USB and OTA images, the pinned manifest and checksums are also available on the release page.
+
+After the tests on the physical PE pass and their results are recorded, a maintainer can run `gh workflow run promote-firmware.yml --ref main -f tag=vX.Y.Z` with the accepted release tag. The workflow rechecks the published assets and the direct OTA download, advances the stable manifest, and marks the GitHub release as stable. Devices on the stable channel see their first update after that first promotion.
 
 ## Audio path
 

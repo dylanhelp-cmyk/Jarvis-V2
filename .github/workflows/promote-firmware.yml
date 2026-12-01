@@ -1,0 +1,35 @@
+name: Promote accepted Voice PE firmware
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag that passed physical PE acceptance (e.g. v0.1.2)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  promote:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency: voice-pe-release-pointers
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Verify the release and publish the stable manifest
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          dist="$RUNNER_TEMP/accepted"
+          gh release download "$RELEASE_TAG" --dir "$dist" --repo "$GITHUB_REPOSITORY" \
+            -p SHA256SUMS -p jarvis-voice-pe.manifest.json -p 'jarvis-voice-pe.*.bin'
+          (cd "$dist" && sha256sum -c SHA256SUMS)
+          python -m firmware.release stable --dist "$dist" --checkout . --tag "$RELEASE_TAG"
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest

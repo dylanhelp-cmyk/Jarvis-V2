@@ -33,7 +33,10 @@ class FirmwareReleaseTests(unittest.TestCase):
             self.assertEqual(target["parts"][0]["offset"], 0)
             for rec, kind in ((target["parts"][0], "factory"), (target["ota"], "ota")):
                 name = f"jarvis-voice-pe.{kind}.bin"
-                self.assertTrue(rec["path"].endswith(f"/releases/download/v1.2.3/{name}"))
+                if kind == "ota":
+                    self.assertEqual(rec["path"], name)
+                else:
+                    self.assertTrue(rec["path"].endswith(f"/releases/download/v1.2.3/{name}"))
                 self.assertEqual(rec["sha256"], hashlib.sha256((out / name).read_bytes()).hexdigest())
             rows = (out / "SHA256SUMS").read_text().splitlines()
             self.assertEqual(len(rows), 3)
@@ -54,7 +57,9 @@ class FirmwareReleaseTests(unittest.TestCase):
         self.assertIn("channel_0_stage: AEC", config)
         self.assertIn("channel_1_stage: NS", config)
         self.assertIn("on_timer_finished:", config)
-        self.assertIn("releases/latest/download/jarvis-voice-pe.manifest.json", config)
+        stable = "https://raw.githubusercontent.com/dylanhelp-cmyk/Jarvis-V2/main/firmware/stable-manifest.json"
+        self.assertIn(f"source: {stable}", config)
+        self.assertIn(f'set_source_url("{stable}")', config)
         preview = config.split("    id: preview_firmware", 1)[1].split("  # This is the master mute", 1)[0]
         self.assertIn("restore_mode: RESTORE_DEFAULT_OFF", preview)
         self.assertIn("main/firmware/preview-manifest.json", preview)

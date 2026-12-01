@@ -33,7 +33,9 @@ def package(build_dir, dist, version):
             raise ValueError("Wired enrollment images cannot be published as release assets")
         shutil.copyfile(src, dist / name)
         records[kind] = {
-            "path": f"{release}/{name}",
+            # A local bundle can be served as a directory. The tag workflow replaces
+            # the relative OTA path with the immutable HTTPS address of these bytes.
+            "path": name if kind == "ota" else f"{release}/{name}",
             "md5": hashlib.md5(data, usedforsecurity=False).hexdigest(),
             "sha256": hashlib.sha256(data).hexdigest(),
         }
@@ -47,12 +49,16 @@ def package(build_dir, dist, version):
         "new_install_prompt_erase": False,
         "builds": [{"chipFamily": "ESP32-S3", "parts": [records["factory"]], "ota": records["ota"]}],
     }
+    write_manifest(dist, manifest)
+    return manifest
+
+
+def write_manifest(dist, manifest):
     manifest_path = dist / f"{PRODUCT}.manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     files = [dist / f"{PRODUCT}.{kind}.bin" for kind in ("factory", "ota")] + [manifest_path]
     checksums = [f"{hashlib.sha256(file.read_bytes()).hexdigest()}  {file.name}\n" for file in files]
     (dist / "SHA256SUMS").write_bytes("".join(checksums).encode("ascii"))
-    return manifest
 
 
 def main():

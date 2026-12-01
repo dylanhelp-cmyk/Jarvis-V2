@@ -88,14 +88,31 @@ jobs:
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [app, firmware]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    concurrency: voice-pe-release-pointers
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: firmware-assets
+          path: ota-store
+          fetch-depth: 0
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          path: channels
       - uses: actions/download-artifact@v8
         with:
           name: jarvis-voice-pe
           path: firmware/dist
+      - name: Publish and verify the immutable direct OTA download
+        run: |
+          (cd firmware/dist && sha256sum -c SHA256SUMS)
+          python -m firmware.release mirror --dist firmware/dist --checkout ota-store --tag "$GITHUB_REF_NAME"
       - name: Publish verified assets for this tag
         working-directory: firmware/dist
         env:
@@ -120,3 +137,5 @@ jobs:
           if jq -e .isDraft <<<"$release" >/dev/null; then
             gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
           fi
+      - name: Offer the published release to preview devices
+        run: python -m firmware.release preview --dist firmware/dist --checkout channels --tag "$GITHUB_REF_NAME"

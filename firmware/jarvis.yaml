@@ -39,7 +39,7 @@ esphome:
   name: home-assistant-voice
   project:
     name: Nabu Casa.Home Assistant Voice PE
-    version: "0.1.1"
+    version: "0.1.2"
   friendly_name: Home Assistant Voice
   name_add_mac_suffix: true
   min_version: 2026.6.0
@@ -229,7 +229,7 @@ switch:
       - lambda: id(update_http_request).set_source_url("https://raw.githubusercontent.com/dylanhelp-cmyk/Jarvis-V2/main/firmware/preview-manifest.json");
       - component.update: update_http_request
     on_turn_off:
-      - lambda: id(update_http_request).set_source_url("https://github.com/dylanhelp-cmyk/Jarvis-V2/releases/latest/download/jarvis-voice-pe.manifest.json");
+      - lambda: id(update_http_request).set_source_url("https://raw.githubusercontent.com/dylanhelp-cmyk/Jarvis-V2/main/firmware/stable-manifest.json");
       - component.update: update_http_request
   # This is the master mute switch. It is exposed to Home Assistant. The user can only turn it on and off if the hardware switch is off. (The hardware switch overrides the software one)
   - platform: template
@@ -1961,7 +1961,7 @@ update:
   - platform: http_request
     id: update_http_request
     name: None
-    source: https://github.com/dylanhelp-cmyk/Jarvis-V2/releases/latest/download/jarvis-voice-pe.manifest.json
+    source: https://raw.githubusercontent.com/dylanhelp-cmyk/Jarvis-V2/main/firmware/stable-manifest.json
 
 time:
   - platform: homeassistant
