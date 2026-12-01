@@ -53,7 +53,14 @@ jobs:
       - name: Test wired enrollment against the built firmware's Improv decoder
         run: |
           lib=firmware/.esphome/build/home-assistant-voice/.piolibdeps/home-assistant-voice/Improv/src
-          c++ -std=c++17 -I "$lib" tools/test_wired_decoder.cpp "$lib/improv.cpp" -o "$RUNNER_TEMP/test-wired-decoder"
+          # The ESPHome container owns its private PlatformIO directories. Read just
+          # the two upstream sources, then compile and run the fixture as the runner.
+          mkdir "$RUNNER_TEMP/improv"
+          for file in improv.h improv.cpp; do
+            docker run --rm --network none --volume "$GITHUB_WORKSPACE:/workspace:ro" --workdir /workspace \
+              --entrypoint cat ghcr.io/esphome/esphome:2026.6.0 "$lib/$file" > "$RUNNER_TEMP/improv/$file"
+          done
+          c++ -std=c++17 -I "$RUNNER_TEMP/improv" tools/test_wired_decoder.cpp "$RUNNER_TEMP/improv/improv.cpp" -o "$RUNNER_TEMP/test-wired-decoder"
           "$RUNNER_TEMP/test-wired-decoder"
       - name: Verify release assets
         working-directory: firmware/dist
