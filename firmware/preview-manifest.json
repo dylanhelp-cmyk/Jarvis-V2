@@ -15,7 +15,7 @@
         }
       ],
       "ota": {
-        "path": "https://github.com/dylanhelp-cmyk/Jarvis-V2/releases/download/v0.1.1/jarvis-voice-pe.ota.bin",
+        "path": "https://raw.githubusercontent.com/dylanhelp-cmyk/Jarvis-V2/69798fe9a9a2727a2bd14d5df050e3f274b0aeeb/releases/v0.1.1/jarvis-voice-pe.ota.bin",
         "md5": "866bfcfa2741258392dd021630e6cbcb",
         "sha256": "01c8b4ccbf220c1f46a73a0de60dfeb505278a489853cd5e4d000deb1e36bf1c",
         "release_url": "https://github.com/dylanhelp-cmyk/Jarvis-V2/releases/tag/v0.1.1",
