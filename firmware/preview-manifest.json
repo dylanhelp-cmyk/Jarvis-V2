@@ -1,0 +1,26 @@
+{
+  "name": "Jarvis V2 Voice PE",
+  "version": "0.1.1",
+  "home_assistant_domain": "esphome",
+  "new_install_prompt_erase": false,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        {
+          "path": "https://github.com/dylanhelp-cmyk/Jarvis-V2/releases/download/v0.1.1/jarvis-voice-pe.factory.bin",
+          "md5": "383243d860110df7f181f21e6f123b40",
+          "sha256": "e6cbce5069eb459efa16e902f7bcb19c84e981dc6202eaa5bbba3bc44db2d715",
+          "offset": 0
+        }
+      ],
+      "ota": {
+        "path": "https://github.com/dylanhelp-cmyk/Jarvis-V2/releases/download/v0.1.1/jarvis-voice-pe.ota.bin",
+        "md5": "866bfcfa2741258392dd021630e6cbcb",
+        "sha256": "01c8b4ccbf220c1f46a73a0de60dfeb505278a489853cd5e4d000deb1e36bf1c",
+        "release_url": "https://github.com/dylanhelp-cmyk/Jarvis-V2/releases/tag/v0.1.1",
+        "summary": "Jarvis V2 0.1.1 for Home Assistant Voice Preview Edition."
+      }
+    }
+  ]
+}
