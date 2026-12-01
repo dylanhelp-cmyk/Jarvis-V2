@@ -12,6 +12,11 @@ async function api(path, body) {
 function sliders() {
   el("volValue").textContent = Math.round(100 * el("volume").value) + "%";
   el("gainValue").textContent = Number(el("mic_gain").value) + "×";
+  el("boostValue").textContent = Number(el("voice_boost_db").value) + " dB";
+}
+function levels(value) {
+  return value?.input_active_rms_dbfs == null ? "—" :
+    value.input_active_rms_dbfs + " → " + value.output_active_rms_dbfs + " dBFS RMS";
 }
 function display(state, initial = false) {
   if (initial) {
@@ -30,6 +35,8 @@ function display(state, initial = false) {
   el("cacheStatus").textContent = state.rendering ? "Rendering" : state.cache_loaded ? "On device" :
     state.cache.sha256 ? "Waiting for device" : "Waiting for verified audio";
   const d = state.diagnostics;
+  el("greetingLevel").textContent = levels(state.cache.levels);
+  el("liveLevel").textContent = levels(d.live_output_levels);
   el("greetingTime").textContent = d.greeting_ms == null ? "—" : d.greeting_ms + " ms";
   el("cloudTime").textContent = d.startup_ms == null ? "—" : d.startup_ms + " ms";
   el("usage").textContent = d.usage ? JSON.stringify(d.usage) : "—";
@@ -64,11 +71,12 @@ async function devices() {
 }
 el("volume").addEventListener("input", sliders);
 el("mic_gain").addEventListener("input", sliders);
+el("voice_boost_db").addEventListener("input", sliders);
 el("refresh").addEventListener("click", devices);
 el("settings").addEventListener("submit", async event => {
   event.preventDefault();
   const values = Object.fromEntries(new FormData(event.target));
-  for (const name of ["volume", "mic_gain", "idle_timeout"]) values[name] = Number(values[name]);
+  for (const name of ["volume", "mic_gain", "idle_timeout", "voice_boost_db"]) values[name] = Number(values[name]);
   if (!values.api_key) delete values.api_key;
   el("save").disabled = true;
   try { display(await api("settings", values)); el("api_key").value = ""; el("saved").textContent = "Saved"; }

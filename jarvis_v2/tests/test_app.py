@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import struct
 import tempfile
 import time
 import unittest
@@ -59,7 +60,10 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(loaded.audio())
 
     async def test_paired_device_receives_cache_and_preserves_duplex_frames(self):
-        pcm = b"\x12\x00" * 320
+        pcm = struct.pack("<hh", 800, -800) * 160
+        async def render(settings):
+            return pcm
+        self.app.render = render
         mic_received = asyncio.get_running_loop().create_future()
         async def live(**params):
             await params["on_event"]("ready", {"native_timer_available": True})
@@ -84,11 +88,14 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
         blob = await ws.receive_bytes()
         self.assertEqual(FRAME.unpack_from(blob), (3, 0))
         self.assertEqual(hashlib.sha256(blob[FRAME.size:]).hexdigest(), cache["sha256"])
+        boosted = blob[FRAME.size:]
+        self.assertEqual(len(boosted), len(pcm))
+        self.assertGreater(struct.unpack("<320h", boosted)[-2], 800)
         self.assertEqual((await ws.receive_json())["type"], "cache_end")
         await ws.send_json({"type": "cache_ack", "sha256": cache["sha256"]})
         await ws.send_json({"type": "wake", "sid": 42})
         self.assertEqual((await ws.receive_json())["type"], "ready")
-        self.assertEqual(await ws.receive_bytes(), FRAME.pack(2, 42) + pcm)
+        self.assertEqual(await ws.receive_bytes(), FRAME.pack(2, 42) + boosted)
         await ws.send_json({"type": "activity", "sid": 42, "playing": True, "greeting_ms": 93})
         await ws.send_bytes(FRAME.pack(1, 41) + bytes(640))
         await ws.send_bytes(FRAME.pack(1, 42) + pcm)

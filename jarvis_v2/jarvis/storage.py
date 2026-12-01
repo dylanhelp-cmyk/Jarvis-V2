@@ -16,13 +16,15 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+from .voice_level import DEFAULT_BOOST_DB, PROFILE_VERSION, VoiceLevel
+
 
 DEFAULTS = {
     "api_key": "", "voice": "vesper", "personality": (
         "You are Jarvis, a composed British home assistant. Speak concisely, "
         "with warmth and occasional understated wit."
     ), "greeting": "Yes sir, how can I help?", "idle_timeout": 30,
-    "mic_gain": 2.0, "volume": 0.5,
+    "mic_gain": 2.0, "volume": 0.5, "voice_boost_db": DEFAULT_BOOST_DB,
 }
 VOICES = ("vesper", "ripple", "pearl", "quartz", "halo", "willow", "stone",
           "gleam", "meridian", "marin", "cedar", "ash", "ballad", "coral",
@@ -47,7 +49,8 @@ def checked_settings(current, changes):
     result = {**current, **changes}
     if result["voice"] not in VOICES:
         raise ValueError("Choose a supported Live voice")
-    for key, minimum, maximum in (("idle_timeout", 5, 600), ("mic_gain", 0.25, 16), ("volume", 0, 1)):
+    for key, minimum, maximum in (("idle_timeout", 5, 600), ("mic_gain", 0.25, 16), ("volume", 0, 1),
+                                  ("voice_boost_db", 0, 18)):
         value = result[key]
         if type(value) not in (int, float) or not math.isfinite(value) or not minimum <= value <= maximum:
             raise ValueError(f"{key} must be between {minimum} and {maximum}")
@@ -76,17 +79,20 @@ class Store:
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.path = root / "state.json"
         self.data = json.loads(self.path.read_text("utf-8")) if self.path.exists() else {}
-        self.data.setdefault("settings", DEFAULTS.copy())
+        self.data["settings"] = {**DEFAULTS, **self.data.get("settings", {})}
         self.data.setdefault("devices", {})
         self.data.setdefault("host", "homeassistant.local")
         self.data.setdefault("diagnostics", {})
         self.data.setdefault("cache", {})
+        self.relevel_greeting()
 
     def save(self):
         atomic_write(self.path, json.dumps(self.data, allow_nan=False).encode())
 
     def audio(self):
-        digest = self.data["cache"].get("sha256", "")
+        return self._read_audio(self.data["cache"].get("sha256", ""))
+
+    def _read_audio(self, digest):
         if re.fullmatch(r"[0-9a-f]{64}", digest):
             path = self.root / f"{digest}.pcm"
             if path.is_file():
@@ -95,17 +101,33 @@ class Store:
                     return pcm
         return b""
 
+    def relevel_greeting(self):
+        cache = self.data["cache"]
+        if not cache or (cache.get("level_version") == PROFILE_VERSION
+                         and cache.get("voice_boost_db") == self.data["settings"]["voice_boost_db"]):
+            return
+        # The original verified clip was the only file saved by app versions before leveling.
+        source = self._read_audio(cache.get("source_sha256", cache.get("sha256", "")))
+        if source:
+            self.save_audio(cache, source)
+
     def save_audio(self, settings, pcm):
         if not pcm or len(pcm) % 2 or len(pcm) > 256000:
             raise ValueError("Greeting must fit eight seconds of mono PCM")
-        digest = hashlib.sha256(pcm).hexdigest()
-        path = self.root / f"{digest}.pcm"
-        atomic_write(path, pcm)
+        boost_db = self.data["settings"]["voice_boost_db"]
+        processor = VoiceLevel(boost_db)
+        playback = processor.process(pcm)
+        source = hashlib.sha256(pcm).hexdigest()
+        digest = hashlib.sha256(playback).hexdigest()
+        atomic_write(self.root / f"{source}.pcm", pcm)
+        if digest != source:
+            atomic_write(self.root / f"{digest}.pcm", playback)
         self.data["cache"] = {k: settings[k] for k in ("voice", "greeting")}
-        self.data["cache"]["sha256"] = digest
+        self.data["cache"].update(sha256=digest, source_sha256=source, voice_boost_db=boost_db,
+                                  level_version=PROFILE_VERSION, levels=processor.levels())
         self.save()
         for candidate in self.root.glob("*.pcm"):
-            if candidate != path and re.fullmatch(r"[0-9a-f]{64}", candidate.stem):
+            if candidate.stem not in (digest, source) and re.fullmatch(r"[0-9a-f]{64}", candidate.stem):
                 candidate.unlink(missing_ok=True)
 
     def tls(self, host, context=None):

@@ -57,6 +57,11 @@ class FirmwareReleaseTests(unittest.TestCase):
         self.assertIn("channel_0_stage: AEC", config)
         self.assertIn("channel_1_stage: NS", config)
         self.assertIn("on_timer_finished:", config)
+        ring = config.split("  - id: ring_timer\n", 1)[1].split("  - id: enable_repeat_one\n", 1)[0]
+        self.assertIn('sound_file: "timer_finished_sound"', ring)
+        play = config.split("  - id: play_sound\n", 1)[1].split("  - id: fetch_first_active_timer\n", 1)[0]
+        self.assertIn('.set_media_url("audio-file://" + sound_file)', play)
+        self.assertIn(".set_announcement(true)", play)
         stable = "https://raw.githubusercontent.com/dylanhelp-cmyk/Jarvis-V2/main/firmware/stable-manifest.json"
         self.assertIn(f"source: {stable}", config)
         self.assertIn(f'set_source_url("{stable}")', config)

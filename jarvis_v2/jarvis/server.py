@@ -77,10 +77,15 @@ class App:
         old = self.store.data["settings"]
         updated = checked_settings(old, changes)
         self.store.data["settings"] = updated
+        boost_changed = old["voice_boost_db"] != updated["voice_boost_db"]
+        if boost_changed:
+            self.store.relevel_greeting()
         self.store.save()
         fields = [key for key in ("volume", "mic_gain") if key in changes]
         if self.hub.peer and fields:
             await self.hub.peer.configure(fields)
+        if self.hub.peer and boost_changed:
+            await self.hub.peer.sync_cache()
         if updated["api_key"] and any(old[k] != updated[k] for k in ("api_key", "voice", "greeting")):
             self.start_render()
         return web.json_response(self.state())

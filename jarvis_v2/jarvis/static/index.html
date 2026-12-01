@@ -16,6 +16,8 @@
 <label>Idle timeout <span class="unit">seconds</span><input id="idle_timeout" name="idle_timeout" type="number" min="5" max="600" required></label>
 <div class="sliders"><label>Preferred speaker volume <output for="volume" id="volValue"></output><input id="volume" name="volume" type="range" min="0" max="1" step=".01"></label>
 <label>Microphone gain <output for="mic_gain" id="gainValue"></output><input id="mic_gain" name="mic_gain" type="range" min=".25" max="16" step=".25"></label></div>
+<label>Maximum voice boost <output for="voice_boost_db" id="boostValue"></output><input id="voice_boost_db" name="voice_boost_db" type="range" min="0" max="18" step="1"></label>
+<p class="hint">Raises quiet Jarvis speech and the wake reply. Set to 0 dB to hear the original audio.</p>
 <label>OpenAI project key<input id="api_key" name="api_key" type="password" autocomplete="new-password" spellcheck="false"></label>
 <div class="actions"><button id="save" type="submit">Save settings</button><span id="saved" role="status"></span></div>
 </form></section>
@@ -27,6 +29,8 @@
 <p id="pairMessage" role="status"></p></form></section>
 <section><h2>Diagnostics</h2><dl><dt>Voice PE</dt><dd id="deviceStatus">—</dd>
 <dt>Current speaker volume</dt><dd id="speakerVolume">—</dd>
+<dt>Wake reply level</dt><dd id="greetingLevel">—</dd>
+<dt>Last Live voice level</dt><dd id="liveLevel">—</dd>
 <dt>Wake reply</dt><dd id="cacheStatus">—</dd>
 <dt>Wake to speaker</dt><dd id="greetingTime">—</dd>
 <dt>Cloud startup</dt><dd id="cloudTime">—</dd>

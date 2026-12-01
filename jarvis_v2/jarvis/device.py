@@ -12,6 +12,7 @@ import time
 from aiohttp import WSMsgType, web
 
 from .live import run_live
+from .voice_level import VoiceLevel
 
 FRAME = struct.Struct("!BI")
 
@@ -199,10 +200,12 @@ class Peer:
         settings = self.hub.store.data["settings"].copy()
         if self.cached_profile:
             settings.update({k: self.cached_profile[k] for k in ("voice", "greeting")})
+        level = VoiceLevel(settings["voice_boost_db"])
         async def send_audio(pcm):
             if self.sid == sid:
                 for offset in range(0, len(pcm), 640):
-                    await self.ws.send_bytes(FRAME.pack(2, sid) + pcm[offset:offset + 640])
+                    frame = level.process(pcm[offset:offset + 640])
+                    await self.ws.send_bytes(FRAME.pack(2, sid) + frame)
         async def event(kind, details):
             if kind == "ready" and self.sid == sid:
                 diagnostics["startup_ms"] = round(1000 * (time.monotonic() - self.woke))
@@ -235,6 +238,8 @@ class Peer:
             diagnostics["last_error"] = str(exc).replace(settings["api_key"], "[redacted]")[:240]
             reason = "unavailable"
         finally:
+            if level.input_peak:
+                diagnostics["live_output_levels"] = level.levels()
             self.hub.store.save()
         if self.sid == sid:
             self.finish_trial(reason or "dismissed")
