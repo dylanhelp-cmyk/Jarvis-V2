@@ -1,5 +1,6 @@
 import hashlib
 from pathlib import Path
+import requests
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome import pins
@@ -15,6 +16,7 @@ from esphome.const import (
     CONF_VERSION,
 )
 from esphome.core import HexInt
+from esphome.helpers import write_file
 
 CODEOWNERS = ["@kbx81"]
 DEPENDENCIES = ["i2c"]
@@ -26,6 +28,9 @@ CONF_ON_END = "on_end"
 CONF_ON_PROGRESS = "on_progress"
 
 DOMAIN = "voice_kit"
+XMOS_RELEASE = "https://github.com/esphome/voice-kit-xmos-firmware/releases/download/v1.3.1/ffva_v1.3.1_upgrade.bin"
+XMOS_ASSET = "https://api.github.com/repos/esphome/voice-kit-xmos-firmware/releases/assets/193215953"
+XMOS_SHA256 = "11b563d6c51424f49f1e1d3585ba03a073e2802798e6aa067c6734d7ecb6935b"
 
 voice_kit_ns = cg.esphome_ns.namespace("voice_kit")
 VoiceKit = voice_kit_ns.class_("VoiceKit", cg.Component, i2c.I2CDevice)
@@ -62,13 +67,26 @@ def _compute_local_file_path(url: str) -> Path:
 def download_firmware(config):
     url = config[CONF_URL]
     path = _compute_local_file_path(url)
-    external_files.download_content(url, path)
-
-    try:
-        with open(path, "r+b") as f:
-            firmware_bin = f.read()
-    except FileNotFoundError as e:
-        raise cv.Invalid(f"Could not open firmware file {path}: {e}") from e
+    if url == XMOS_RELEASE:
+        firmware_bin = path.read_bytes() if path.is_file() else b""
+        if hashlib.sha256(firmware_bin).hexdigest() != XMOS_SHA256:
+            # Older GitHub assets have no API digest. Verify the pinned bytes before
+            # replacing the cache, including when a download returns a non-binary 200.
+            for endpoint in (XMOS_ASSET, XMOS_RELEASE):
+                try:
+                    result = requests.get(endpoint, headers={"Accept": "application/octet-stream"}, timeout=30)
+                    result.raise_for_status()
+                    candidate = result.content
+                except requests.RequestException:
+                    continue
+                if hashlib.sha256(candidate).hexdigest() == XMOS_SHA256:
+                    write_file(path, candidate)
+                    firmware_bin = candidate
+                    break
+            else:
+                raise cv.Invalid("Could not obtain the pinned XMOS 1.3.1 image from GitHub")
+    else:
+        firmware_bin = external_files.download_content(url, path)
 
     firmware_bin_md5 = hashlib.md5(firmware_bin).hexdigest()
     if firmware_bin_md5 != config[CONF_MD5]:
