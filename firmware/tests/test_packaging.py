@@ -13,6 +13,13 @@ spec.loader.exec_module(build)
 
 
 class FirmwareReleaseTests(unittest.TestCase):
+    def test_public_build_refuses_usb_enrollment_image(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            (p / "firmware.factory.bin").write_bytes(b"\xe9...JRVS-WIRED-1")
+            with self.assertRaisesRegex(ValueError, "cannot be published"):
+                build.package(p, p / "dist", "0.1.0")
+
     def test_release_manifest_distinguishes_factory_and_ota(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)

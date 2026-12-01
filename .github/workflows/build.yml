@@ -47,8 +47,14 @@ jobs:
       - name: Compile and package firmware
         run: |
           mkdir -p firmware/dist
-          docker run --rm --env GITHUB_REF --volume "$GITHUB_WORKSPACE:/workspace" --workdir /workspace \
+          docker run --rm --env GITHUB_REF --env ESPHOME_BUILD_PATH=/workspace/firmware/.esphome/build \
+            --volume "$GITHUB_WORKSPACE:/workspace" --workdir /workspace \
             --entrypoint python ghcr.io/esphome/esphome:2026.6.0 firmware/build.py
+      - name: Test wired enrollment against the built firmware's Improv decoder
+        run: |
+          lib=firmware/.esphome/build/home-assistant-voice/.piolibdeps/home-assistant-voice/Improv/src
+          c++ -std=c++17 -I "$lib" tools/test_wired_decoder.cpp "$lib/improv.cpp" -o "$RUNNER_TEMP/test-wired-decoder"
+          "$RUNNER_TEMP/test-wired-decoder"
       - name: Verify release assets
         working-directory: firmware/dist
         run: |
@@ -60,6 +66,12 @@ jobs:
           fi
           test -s SHA256SUMS
           sha256sum -c SHA256SUMS
+          for image in *.bin; do
+            if LC_ALL=C grep -aFq 'JRVS-WIRED-1' "$image"; then
+              echo "Wired enrollment image in public release assets" >&2
+              exit 1
+            fi
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: jarvis-voice-pe

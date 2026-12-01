@@ -26,6 +26,22 @@ python tools/provision_wifi.py --port COM4 --usb-serial "<USB-serial>" --device-
 
 If the PE needs Wi-Fi, use **Settings → Devices & services → Discovered → Improv via BLE** in Home Assistant with a nearby Bluetooth adapter or active proxy. Approve provisioning with the PE's center button when prompted and enter the Wi-Fi credentials in Home Assistant. The Companion app can also onboard the PE. On Windows, connect the PE over USB, open ESPHome Web in Edge or Chrome, select **Connect**, and use the Wi-Fi configuration action when offered. After the PE joins Wi-Fi, add the discovered ESPHome device in Home Assistant. [Official Voice PE onboarding](https://support.nabucasa.com/hc/en-us/articles/25918770371229-Getting-started-with-Home-Assistant-Voice-Preview-Edition) · [ESPHome Web](https://web.esphome.io/)
 
+## Restore the existing ESPHome pairing over USB
+
+If Home Assistant has a key for this PE but the PE reports a blank native encryption key after a firmware installation, the pinned ESPHome 2026.6.0 firmware only offers plaintext first-time key provisioning on the LAN. Use the temporary wired enrollment build to restore the existing pairing over the physical USB cable. The build contains no device credentials. Its USB command accepts one key and its native network API starts accepting connections after that key is active.
+
+On Windows, run the build from an ESPHome 2026.6.0 Python environment. It exports the pinned Jarvis 0.1.0 source and writes its compiler log, images and checksums under the current user's local application data directory. The final line gives the image directory. The repository's normal release build rejects enrollment images.
+
+```powershell
+python tools/build_usb_enrollment.py
+python tools/commission.py verify --dist <private-image-directory> --compare-backup <private-backup-path>
+python tools/commission.py flash --port COM4 --mac <USB-chip-MAC> --dist <private-image-directory> --preserve-nvs
+python tools/enroll_usb.py --check --port COM4 --usb-serial <USB-serial> --device-name <ESPHome-device-name> --network-mac <registered-network-MAC>
+python tools/enroll_usb.py --port COM4 --usb-serial <USB-serial> --device-name <ESPHome-device-name> --network-mac <registered-network-MAC> --device-yaml <device-YAML-path> --parent-secrets <HA-secrets-path>
+```
+
+The enrollment command checks the device's USB serial, runtime name, full network MAC and firmware capability before reading the selected device YAML's `api.encryption.key` reference. The YAML filename must match the device name. The helper resolves that reference from the ESPHome secrets file or its explicitly selected parent, then sends it directly over USB. A `locked` status means the device already has a key. Verify the original ESPHome integration reconnects, then install the public OTA image through the PE's firmware update entity. The public image reads the same ESPHome key preference.
+
 ## Restore an earlier image
 
 ```powershell

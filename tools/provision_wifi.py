@@ -10,8 +10,8 @@ from serial.tools import list_ports
 import yaml
 
 
-def wifi_secrets(source, parent):
-    """Resolve the two Wi-Fi fields in the explicitly selected secrets files."""
+def named_secrets(source, parent, names):
+    """Resolve only the named fields through the explicitly selected secrets files."""
     allowed = {source.resolve(), parent.resolve()}
     documents = {}
 
@@ -41,15 +41,20 @@ def wifi_secrets(source, parent):
         return None
     values = []
     try:
-        for name in ("wifi_ssid", "wifi_password"):
+        for name in names:
             value = lookup(source, name, set()) if source.is_file() else None
             if value is None and parent.is_file():
                 value = lookup(parent, name, set())
             if not value:
-                raise ValueError("Both wifi_ssid and wifi_password must be configured")
+                raise ValueError("A required ESPHome secret is missing")
             values.append(value.encode("utf-8"))
     except yaml.YAMLError:
         raise ValueError("The ESPHome secrets file contains invalid YAML") from None
+    return values
+
+
+def wifi_secrets(source, parent):
+    values = named_secrets(source, parent, ("wifi_ssid", "wifi_password"))
     if len(values[0]) > 32 or len(values[1]) > 64:
         raise ValueError("Configured Wi-Fi credential lengths are invalid")
     return values

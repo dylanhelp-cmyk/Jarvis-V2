@@ -29,6 +29,8 @@ def package(build_dir, dist, version):
         data = src.read_bytes()
         if not data or data[0] != 0xE9:
             raise ValueError(f"{src} is not an ESP boot image")
+        if b"JRVS-WIRED-1" in data:
+            raise ValueError("Wired enrollment images cannot be published as release assets")
         shutil.copyfile(src, dist / name)
         records[kind] = {
             "path": f"{release}/{name}",
@@ -71,6 +73,9 @@ def main():
     cmd = [sys.executable, "-m", "esphome", "compile", str(config)]
     subprocess.run([*cmd, "--only-generate"], check=True, env=env)
     project = build_root / NODE
+    defines = (project / "src/esphome/core/defines.h").read_text(encoding="utf-8").splitlines()
+    if "#define USE_API_NOISE" not in defines or "#define USE_API_NOISE_PSK_FROM_YAML" in defines:
+        raise SystemExit("Public firmware requires a dynamic native encryption key")
     lock = ROOT / "dependencies.lock"
     shutil.copyfile(lock, project / "dependencies.lock")
     subprocess.run(cmd, check=True, env=env)
