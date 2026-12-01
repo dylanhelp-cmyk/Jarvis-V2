@@ -155,7 +155,7 @@ class AssistTests(IsolatedAsyncioTestCase):
         self.assertFalse((await self.bridge.call(self.device_id, "HassTurnOn", {}))["success"])
 
     async def test_timer_accepts_only_a_native_receipt(self):
-        self.long_name = "HassStartTimer"
+        self.long_name = "intent__HassStartTimer"
         await self.bridge.discover(self.device_id)
         for value, confirmed in [
                 ({"speech": {}, "response_type": "action_done", "data": {"success": [], "failed": []}}, True),
@@ -165,6 +165,15 @@ class AssistTests(IsolatedAsyncioTestCase):
                 self.tool_result = {"content": [{"type": "text", "text": json.dumps(value)}]}
                 receipt = await self.bridge.call(self.device_id, self.long_name, {"seconds": 10})
                 self.assertEqual(receipt["success"], confirmed)
+
+    async def test_only_the_core_timer_namespace_proves_device_capability(self):
+        for name, expected in (("intent__HassStartTimer", True), ("assist__intent__HassCancelTimer", True),
+                               ("script__HassStartTimer", False), ("other__intent__HassStartTimer", False),
+                               ("HassStartTimer", False), ("intent__my_custom_timer", False)):
+            with self.subTest(name=name):
+                self.long_name = name
+                self.assertEqual(await self.bridge.native_timers(self.device_id), [name] if expected else [])
+        self.assertEqual(self.tool_dispatches, [])
 
     async def test_failures_are_reported(self):
         await self.bridge.discover(self.device_id)

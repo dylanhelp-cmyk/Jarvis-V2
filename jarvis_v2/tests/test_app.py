@@ -15,6 +15,10 @@ from jarvis.storage import Store
 
 
 class FakeAssist:
+    async def native_timers(self, device_id):
+        assert device_id == "unit"
+        return ["intent__HassStartTimer"]
+
     async def devices(self):
         return [{"id": "unit", "name": "Voice PE", "mac": "00:11:22:33:44:55"}]
 
@@ -47,6 +51,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
         return await self.ui.post("/api/" + route, json=data, headers={"X-Jarvis-UI": "1"})
 
     async def test_settings_render_and_restart(self):
+        self.assertEqual((await self.ui.get("/api/native-timers")).status, 409)
         self.assertEqual((await self.ui.get("/")).status, 200)
         self.assertEqual((await self.ui.get("/assets/ui.js")).status, 200)
         self.assertEqual((await self.ui.post("/api/settings", json={"volume": 0})).status, 403)
@@ -84,6 +89,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
         ws = await self.device.ws_connect("/device", headers={"Authorization": "Bearer " + self.assist.token})
         await ws.send_json({"type": "hello", "version": 1, "mac": "001122334455", "cache_sha256": ""})
         self.assertEqual((await ws.receive_json())["type"], "config")
+        self.assertEqual(await (await self.ui.get("/api/native-timers")).json(), {"tools": ["intent__HassStartTimer"]})
         cache = await ws.receive_json()
         blob = await ws.receive_bytes()
         self.assertEqual(FRAME.unpack_from(blob), (3, 0))

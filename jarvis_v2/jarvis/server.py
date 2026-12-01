@@ -142,6 +142,11 @@ class App:
             return web.json_response(self.state())
         async def devices(request):
             return web.json_response(await self.assist.devices())
+        async def native_timers(request):
+            peer = self.hub.peer
+            if peer is None:
+                return web.json_response({"error": "No paired Voice PE is connected."}, status=409)
+            return web.json_response({"tools": await self.assist.native_timers(peer.device_id)})
         async def regenerate(request):
             self.start_render()
             return web.json_response(self.state())
@@ -149,6 +154,7 @@ class App:
             return web.FileResponse(STATIC / "index.html")
         app = web.Application(middlewares=[guard], client_max_size=16384)
         app.add_routes([web.get("/", index), web.get("/api/state", state), web.get("/api/devices", devices),
+                        web.get("/api/native-timers", native_timers),
                         web.post("/api/settings", self.settings), web.post("/api/pair", self.pair),
                         web.post("/api/greeting", regenerate), web.static("/assets", STATIC)])
         return app

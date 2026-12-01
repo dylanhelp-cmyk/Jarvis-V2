@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import hashlib
 import json
 import re
 import sys
@@ -34,11 +35,13 @@ END_TOOL = {
 }
 # Custom Assist tool names can contain household identifiers. Only retain named
 # built-ins in diagnostics; this list does not restrict discovery or execution.
-DIAGNOSTIC_TOOLS = TIMER_TOOLS | {
+DIAGNOSTIC_TOOLS = set(TIMER_TOOLS) | {
     "end_conversation", "GetLiveContext", "HassTurnOn", "HassTurnOff", "HassToggle",
     "HassGetState", "HassSetPosition", "HassStopMoving", "HassLightSet",
     "HassClimateGetTemperature", "HassClimateSetTemperature", "HassBroadcast",
     "HassGetCurrentDate", "HassGetCurrentTime", "HassRespond", "HassNevermind",
+    "intent__HassTurnOn", "intent__HassTurnOff", "intent__HassSetPosition", "intent__HassStopMoving",
+    "light__HassLightSet", "climate__HassClimateSetTemperature", "homeassistant__GetLiveContext",
 }
 
 
@@ -190,6 +193,7 @@ class _Delegations:
         self.items = {}          # response ID -> completed function items
         self.finished = set()    # completed backend response IDs
         self.seen = set()        # reserved call IDs for this connection
+        self.uncertain_timers = set()  # session-only digests of unconfirmed timer mutations
         self.pending = {}        # delegation ID -> time of most recent progress
         self.queue = asyncio.Queue(maxsize=16)
         self.last_activity = time.monotonic()
@@ -253,8 +257,7 @@ class _Delegations:
                         result = {"status": "dismissed"}
                         dismiss = True
                     else:
-                        async with asyncio.timeout(BACKEND_TIMEOUT / 2):
-                            result = await self.assist.call(self.device_id, name, args)
+                        result = await self.call_assist(name, args)
                         if result.get("success") is not True:
                             status = "unconfirmed"
                             if result.get("success") is not False:
@@ -280,6 +283,24 @@ class _Delegations:
             else:
                 self.pending.pop(key, None)
 
+    async def call_assist(self, name, args):
+        intent = TIMER_TOOLS.get(name)
+        fingerprint = None
+        if intent and intent != "HassTimerStatus":
+            payload = json.dumps([intent, args], sort_keys=True, separators=(",", ":")).encode()
+            fingerprint = hashlib.sha256(payload).digest()
+            if fingerprint in self.uncertain_timers:
+                return {"success": False, "outcome": "unconfirmed", "retry": False,
+                        "error": "An identical timer operation has an unknown outcome. Check timer status."}
+            # Reserve before the request. A transport exception or cancellation
+            # can occur after Core has already acted.
+            self.uncertain_timers.add(fingerprint)
+        async with asyncio.timeout(BACKEND_TIMEOUT / 2):
+            result = await self.assist.call(self.device_id, name, args)
+        if fingerprint and result.get("success") is True:
+            self.uncertain_timers.discard(fingerprint)
+        return result
+
 
 @asynccontextmanager
 async def _prepare(settings, assist, device_id):
@@ -303,6 +324,9 @@ async def _prepare(settings, assist, device_id):
 def _conversation_config(settings, context, schemas):
     config = _config(settings)
     timer_names = [tool["name"] for tool in schemas if tool["name"] in TIMER_TOOLS]
+    start_tool = next((name for name in timer_names if TIMER_TOOLS[name] == "HassStartTimer"), None)
+    start_instruction = (f"To set a timer call {start_tool} with the requested duration, then wait for its result. "
+                         if start_tool else "This satellite has no advertised native timer-start tool. ")
     timer_capability = ("Native satellite timers support " + ", ".join(timer_names) + "."
                         if timer_names else "Home Assistant offers no native timer tools on this satellite.")
     config.update({
@@ -327,7 +351,7 @@ def _conversation_config(settings, context, schemas):
             "instructions": (
                 "Use the provided Home Assistant Assist tools for requests about the user's home. "
                 "A timer request specifically requires the native satellite timer tool for that operation. "
-                "To set a timer, call HassStartTimer with the requested duration, then wait for its result. "
+                + start_instruction +
                 "Use a timer tool for each timer query, change or cancellation. If the appropriate tool "
                 "is unavailable, say so. Never simulate a timer or claim it expired. Confirm the "
                 "requested operation only for a successful tool result; an unconfirmed action must not be retried. "
@@ -407,7 +431,8 @@ async def run_live(*, settings, assist, device_id, microphone, send_audio, on_ev
 
         reason = "unavailable"
         try:
-            await on_event("ready", {"native_timer_available": "HassStartTimer" in tools.names})
+            await on_event("ready", {"native_timer_available": any(TIMER_TOOLS.get(name) == "HassStartTimer"
+                                                                    for name in tools.names)})
             reason = await _race(receive(), _send_microphone(ws, microphone), tools.work(ws), idle())
             finalized = await _finish(ws, record_usage)
             return reason

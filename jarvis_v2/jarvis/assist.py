@@ -29,10 +29,14 @@ class _Session:
 
 _VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 _TIMEOUT = aiohttp.ClientTimeout(total=30)
-TIMER_TOOLS = frozenset({
+TIMER_INTENTS = frozenset({
     "HassStartTimer", "HassCancelTimer", "HassCancelAllTimers", "HassIncreaseTimer",
     "HassDecreaseTimer", "HassPauseTimer", "HassUnpauseTimer", "HassTimerStatus",
 })
+# Core 2026.11.3's intent tool provider names each tool intent__<intent>.
+# A MergedAPI name collision adds the Assist API's own ID as a second prefix.
+# Match complete wire names; an arbitrary script or API can reuse the suffix.
+TIMER_TOOLS = {prefix + intent: intent for prefix in ("intent__", "assist__intent__") for intent in TIMER_INTENTS}
 _DEVICE_MODELS = {
     ("nabu casa", "home assistant voice pe"),
     ("jarvis", "voice_pe_testbench"),
@@ -196,6 +200,11 @@ class AssistBridge:
         self._names[device_id] = names
         return prompt_text, functions
 
+    async def native_timers(self, device_id: str) -> list[str]:
+        """List only Core's known native timer names from this satellite's actual tools/list."""
+        tools = await self._list("tools", device_id)
+        return sorted({name for item in tools if isinstance(name := item.get("name"), str) and name in TIMER_TOOLS})
+
     async def call(self, device_id: str, name: str, args: dict) -> dict:
         """Dispatch once to this device's discovered Assist tool. Preserve failed intent results."""
         original = self._names.get(device_id, {}).get(name)
@@ -222,10 +231,13 @@ class AssistBridge:
                 failed |= bool(value.get("error") or value.get("success") is False or value.get("response_type") == "error"
                                or (isinstance(data, dict) and data.get("failed")))
             values.append(value)
-        if original in TIMER_TOOLS and not failed:
+        # Preserve strict receipts for legacy bare intent names too. Only fully
+        # qualified names from the pinned Core provider advertise native support.
+        intent = TIMER_TOOLS.get(original, original)
+        if intent in TIMER_INTENTS and not failed:
             # HA's native timer handlers return an IntentResponse after the operation.
             # The successful start receipt may contain empty data.success and data.failed.
-            types = ("action_done", "query_answer") if original == "HassTimerStatus" else ("action_done",)
+            types = ("action_done", "query_answer") if intent == "HassTimerStatus" else ("action_done",)
             if len(values) != 1 or not isinstance(values[0], dict) or values[0].get("response_type") not in types:
                 return {"success": False, "outcome": "unconfirmed", "retry": False,
                         "error": "Home Assistant did not confirm the native timer operation. Do not repeat it."}
