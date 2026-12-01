@@ -62,7 +62,11 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
         pcm = b"\x12\x00" * 320
         mic_received = asyncio.get_running_loop().create_future()
         async def live(**params):
-            await params["on_event"]("ready", {})
+            await params["on_event"]("ready", {"native_timer_available": True})
+            await params["on_event"]("delegated", {})
+            await params["on_event"]("tool_selected", {"name": "HassStartTimer"})
+            await params["on_event"]("tool_result", {"status": "confirmed"})
+            await params["on_event"]("tool_selected", {"name": "HassTimerStatus"})
             await params["send_audio"](pcm)
             mic_received.set_result(await params["microphone"].get())
             self.assertTrue(params["playback_busy"]())
@@ -92,3 +96,48 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
         await ws.send_json({"type": "end", "sid": 42, "reason": "mute"})
         await ws.close()
         self.assertEqual(self.store.data["diagnostics"]["greeting_ms"], 93)
+        last_wake = self.store.data["diagnostics"]["recent_wakes"][-1]
+        self.assertTrue(last_wake["native_timer_available"])
+        self.assertEqual((last_wake["tool_calls"], last_wake["delegations"]), (2, 1))
+        self.assertEqual(last_wake["tools"], [{"name": "HassStartTimer", "status": "confirmed"},
+                                              {"name": "HassTimerStatus", "status": "unconfirmed"}])
+
+    async def test_volume_readback_dial_reapply_and_reconnect(self):
+        await self.post("pair", {"device_id": "unit", "host": "192.0.2.2"})
+        headers = {"Authorization": "Bearer " + self.assist.token}
+
+        async def connect():
+            ws = await self.device.ws_connect("/device", headers=headers)
+            await ws.send_json({"type": "hello", "version": 1, "mac": "001122334455"})
+            config = await ws.receive_json()
+            self.assertEqual(config["volume"], 0.5)
+            return ws, config["volume_request"]
+
+        async def report(ws, request, level, muted=False):
+            await ws.send_json({"type": "volume_state", "volume_request": request, "volume": level, "muted": muted})
+            # With no API key this wake gets a local end. It confirms receipt of the preceding message.
+            await ws.send_json({"type": "wake", "sid": 10})
+            self.assertEqual((await ws.receive_json())["reason"], "unavailable")
+            return await (await self.ui.get("/api/state")).json()
+
+        ws, first = await connect()
+        self.assertIsNone((await report(ws, 0, 1.0))["device_volume"])
+        self.assertEqual((await report(ws, first, 0.5))["device_volume"]["level"], 0.5)
+        dial = await report(ws, first, 0.8, muted=True)
+        self.assertEqual(dial["device_volume"], {"level": 0.8, "muted": True})
+        self.assertEqual(dial["settings"]["volume"], 0.5)
+        await self.post("settings", {"mic_gain": 3})
+        self.assertEqual(await ws.receive_json(), {"type": "config", "mic_gain": 3})
+        self.assertEqual((await self.post("settings", {"volume": 0.5})).status, 200)
+        reapplied = await ws.receive_json()
+        self.assertEqual(reapplied["volume"], 0.5)
+        self.assertNotEqual(reapplied["volume_request"], first)
+        self.assertIsNone((await report(ws, first, 0.8))["device_volume"])
+        confirmed = await report(ws, reapplied["volume_request"], 0.5)
+        self.assertEqual(confirmed["device_volume"], {"level": 0.5, "muted": False})
+        await ws.close()
+
+        ws, next_request = await connect()
+        self.assertIsNone((await (await self.ui.get("/api/state")).json())["device_volume"])
+        self.assertEqual((await report(ws, next_request, 0.5))["device_volume"]["level"], 0.5)
+        await ws.close()

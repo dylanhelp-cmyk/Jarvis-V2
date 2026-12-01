@@ -39,7 +39,7 @@ esphome:
   name: home-assistant-voice
   project:
     name: Nabu Casa.Home Assistant Voice PE
-    version: "0.1.2"
+    version: "0.1.3"
   friendly_name: Home Assistant Voice
   name_add_mac_suffix: true
   min_version: 2026.6.0

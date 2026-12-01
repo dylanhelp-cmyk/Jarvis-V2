@@ -24,6 +24,9 @@ function display(state, initial = false) {
   el("connection").textContent = state.active ? "In conversation" : state.device ? "Ready" : "Device offline";
   el("connection").dataset.online = Boolean(state.device);
   el("deviceStatus").textContent = state.device || "Disconnected";
+  const speaker = state.device_volume;
+  el("speakerVolume").textContent = speaker ? (speaker.muted ? "Muted · " : "") +
+    Math.round(100 * speaker.level) + "%" : (state.device ? "Unreported" : "—");
   el("cacheStatus").textContent = state.rendering ? "Rendering" : state.cache_loaded ? "On device" :
     state.cache.sha256 ? "Waiting for device" : "Waiting for verified audio";
   const d = state.diagnostics;
@@ -38,6 +41,13 @@ function display(state, initial = false) {
     const wake = trial.greeting_ms == null ? "Wake timing unavailable" : trial.greeting_ms + " ms to speaker";
     const overlap = ((trial.mic_samples_during_playback || 0) / 16000).toFixed(1);
     row.textContent = wake + " · " + overlap + " s of mic during playback · " + trial.reason;
+    if (typeof trial.native_timer_available === "boolean") {
+      row.textContent += trial.native_timer_available ? " · native timers available" : " · native timers unavailable";
+    }
+    if (Array.isArray(trial.tools)) {
+      const calls = trial.tools.map(tool => tool.name + " (" + tool.status + ")").join(", ");
+      row.textContent += " · " + (trial.delegations || 0) + " backend handoffs · " + (calls || "no tool selected");
+    }
     return row;
   }));
   el("problem").textContent = state.render_error || d.last_error || d.device_error || "";

@@ -123,6 +123,7 @@ void JarvisVoice::start_socket() {
 
 void JarvisVoice::drop_socket() {
   connected_ = false;
+  volume_request_ = 0;
   if (ws_) {
     esp_websocket_client_destroy(ws_);  // Joins its event task before releasing callback-owned buffers.
     ws_ = nullptr;
@@ -214,7 +215,11 @@ void JarvisVoice::control(const Bytes &data) {
     const uint32_t sid = obj["sid"] | 0U;
     if (type == "config") {
       if (obj["mic_gain"].is<float>()) mic_gain_.store(std::clamp(obj["mic_gain"].as<float>(), 0.125f, 64.0f));
-      if (obj["volume"].is<float>()) player_->make_call().set_volume(std::clamp(obj["volume"].as<float>(), 0.0f, 1.0f)).perform();
+      if (obj["volume"].is<float>()) {
+        player_->make_call().set_volume(std::clamp(obj["volume"].as<float>(), 0.0f, 1.0f)).perform();
+        volume_request_ = obj["volume_request"] | 0U;
+        reported_volume_ = -1.0f;  // Explicit saves need a fresh readback even for the same level.
+      }
     } else if (type == "cache_begin" && !active()) {
       pending_size_ = obj["size"] | 0U;
       pending_hash_ = obj["sha256"].as<std::string>();
@@ -412,6 +417,21 @@ void JarvisVoice::report_activity() {
   activity_ms_ = now; old_speaking_ = speaking; old_playing_ = playing;
 }
 
+void JarvisVoice::report_volume() {
+  if (!volume_request_) return;
+  const float volume = player_->volume;
+  const bool muted = player_->is_muted();
+  if (!std::isfinite(volume) || (volume == reported_volume_ && muted == reported_mute_)) return;
+  auto event = json::build_json([&](JsonObject obj) {
+    obj["type"] = "volume_state"; obj["volume_request"] = volume_request_;
+    obj["volume"] = volume; obj["muted"] = muted;
+  });
+  if (send_text(event)) {
+    reported_volume_ = volume;
+    reported_mute_ = muted;
+  }
+}
+
 void JarvisVoice::loop() {
   // Fresh provisioning starts with ESPHome's first-use API onboarding. A reboot closes every old
   // plaintext client before enabling the pairing action, including clients which ignored disconnect.
@@ -435,6 +455,7 @@ void JarvisVoice::loop() {
     handle(packet);
     if (!ws_) break;
   }
+  report_volume();
   if (active()) {
     pump_microphone();
     report_activity();

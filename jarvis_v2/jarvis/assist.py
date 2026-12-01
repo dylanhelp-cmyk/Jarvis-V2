@@ -29,6 +29,10 @@ class _Session:
 
 _VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 _TIMEOUT = aiohttp.ClientTimeout(total=30)
+TIMER_TOOLS = frozenset({
+    "HassStartTimer", "HassCancelTimer", "HassCancelAllTimers", "HassIncreaseTimer",
+    "HassDecreaseTimer", "HassPauseTimer", "HassUnpauseTimer", "HassTimerStatus",
+})
 _DEVICE_MODELS = {
     ("nabu casa", "home assistant voice pe"),
     ("jarvis", "voice_pe_testbench"),
@@ -218,6 +222,13 @@ class AssistBridge:
                 failed |= bool(value.get("error") or value.get("success") is False or value.get("response_type") == "error"
                                or (isinstance(data, dict) and data.get("failed")))
             values.append(value)
+        if original in TIMER_TOOLS and not failed:
+            # HA's native timer handlers return an IntentResponse after the operation.
+            # The successful start receipt may contain empty data.success and data.failed.
+            types = ("action_done", "query_answer") if original == "HassTimerStatus" else ("action_done",)
+            if len(values) != 1 or not isinstance(values[0], dict) or values[0].get("response_type") not in types:
+                return {"success": False, "outcome": "unconfirmed", "retry": False,
+                        "error": "Home Assistant did not confirm the native timer operation. Do not repeat it."}
         return {"success": not failed, "result": values[0] if len(values) == 1 else values}
 
     async def _ws(self, *commands: dict) -> list:

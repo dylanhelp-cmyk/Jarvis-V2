@@ -53,6 +53,7 @@ class JarvisVoice : public Component {
   void pump_speaker();
   void rendered(uint32_t frames, int64_t timestamp_us);
   void report_activity();
+  void report_volume();
   void set_phase(int phase);
   void set_clip(Clip clip, bool greeting);
 
@@ -63,6 +64,9 @@ class JarvisVoice : public Component {
   esp_websocket_client_handle_t ws_{};
   uint32_t retry_ms_{};
   bool connected_{};
+  uint32_t volume_request_{};
+  float reported_volume_{-1.0f};
+  bool reported_mute_{};
   std::atomic<bool> fault_{false};
   std::mutex receive_mutex_;
   std::deque<Packet> incoming_;

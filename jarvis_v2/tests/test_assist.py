@@ -154,6 +154,18 @@ class AssistTests(IsolatedAsyncioTestCase):
         self.assertEqual(self.closed_sessions, ["2"])
         self.assertFalse((await self.bridge.call(self.device_id, "HassTurnOn", {}))["success"])
 
+    async def test_timer_accepts_only_a_native_receipt(self):
+        self.long_name = "HassStartTimer"
+        await self.bridge.discover(self.device_id)
+        for value, confirmed in [
+                ({"speech": {}, "response_type": "action_done", "data": {"success": [], "failed": []}}, True),
+                ("Timer set", False), ({"success": True}, False), ({"response_type": "query_answer"}, False),
+                ({"response_type": "error"}, False)]:
+            with self.subTest(value=value):
+                self.tool_result = {"content": [{"type": "text", "text": json.dumps(value)}]}
+                receipt = await self.bridge.call(self.device_id, self.long_name, {"seconds": 10})
+                self.assertEqual(receipt["success"], confirmed)
+
     async def test_failures_are_reported(self):
         await self.bridge.discover(self.device_id)
         for self.fault in ["id", "method"]:

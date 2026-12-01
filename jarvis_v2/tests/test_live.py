@@ -80,7 +80,7 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(hook.stop)
         self.assist = AsyncMock()
         self.assist.discover.return_value = ("This satellite is in the kitchen.", [LIGHT_TOOL])
-        self.assist.call.return_value = {"state": "on"}
+        self.assist.call.return_value = {"success": True, "result": {"state": "on"}}
         self.mic = asyncio.Queue(maxsize=100)
         self.speaker = asyncio.Queue()
         self.events = []
@@ -133,7 +133,7 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         async def slow_call(*args):
             started.set()
             await proceed.wait()
-            return {"ok": True}
+            return {"success": True, "result": {"ok": True}}
         self.assist.call.side_effect = slow_call
         with patch.object(live, "POLL_INTERVAL", 0.005):
             run = self.run_session(idle_timeout=0.04)
@@ -154,6 +154,29 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(await self.wire.wait_sent("response.item.create")), 1)
             self.tool_batch([], rid="r2")
             self.assertEqual(await asyncio.wait_for(run, 1), "idle")
+
+    async def test_native_timer_and_dismissal_use_discovered_backend_tools(self):
+        timer = {"type": "function", "name": "HassStartTimer", "description": "Start a timer.", "parameters": {}}
+        self.assist.discover.return_value = ("home context", [timer])
+        self.assist.call.return_value = {"success": True, "result": {"response_type": "action_done"}}
+        run = self.run_session()
+        await asyncio.wait_for(self.ready.wait(), 1)
+        self.assertIn(("ready", {"native_timer_available": True}), self.events)
+        instructions = self.wire.sent[0]["session"]["instructions"]
+        self.assertIn("HassStartTimer", instructions)
+        self.assertIn("stop listening", instructions)
+        self.wire.feed({"type": "session.delegation.created", "delegation": {
+            "id": "d1", "response_id": "r1", "target": "responses"}})
+        self.tool_batch([("call1", "HassStartTimer", {"seconds": 10})] * 2)
+        outputs = await self.wire.wait_sent("response.item.create")
+        self.assertTrue(json.loads(outputs[0]["item"]["output"])["success"])
+        self.assist.call.assert_awaited_once_with("satellite", "HassStartTimer", {"seconds": 10})
+        self.assertEqual([x for x in self.events if x[0] in {"delegated", "tool_selected", "tool_result"}],
+                         [("delegated", {}), ("tool_selected", {"name": "HassStartTimer"}),
+                          ("tool_result", {"status": "confirmed"})])
+        self.tool_batch([("call2", "end_conversation", {})], rid="r2", delegation="d2")
+        self.assertEqual(await asyncio.wait_for(run, 1), "dismissed")
+        self.assertIn(("tool_selected", {"name": "end_conversation"}), self.events)
 
     async def test_delayed_startup_audio_is_paced_and_ordered(self):
         # Twelve frames were captured during startup. They must reach the model

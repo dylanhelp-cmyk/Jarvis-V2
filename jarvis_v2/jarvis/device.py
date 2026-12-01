@@ -32,10 +32,6 @@ class DeviceHub:
         self.render_error = ""
         self.diagnostics = store.data["diagnostics"]
 
-    def config(self):
-        settings = self.store.data["settings"]
-        return {"type": "config", "mic_gain": settings["mic_gain"], "volume": settings["volume"]}
-
     async def socket(self, request):
         auth = request.headers.get("Authorization", "")
         if not auth.startswith("Bearer ") or not 20 <= len(auth) <= 256:
@@ -69,7 +65,7 @@ class DeviceHub:
                 if peer.cached and profile.get("sha256") == peer.cached:
                     peer.cached_profile = profile.copy()
                     break
-            await ws.send_json(self.config())
+            await peer.configure(("volume", "mic_gain"))
             await peer.sync_cache()
             async for msg in ws:
                 if msg.type == WSMsgType.BINARY:
@@ -105,6 +101,17 @@ class Peer:
         self.woke = 0.0
         self.cache_lock = asyncio.Lock()
         self.trial = {}
+        self.volume_request = 0
+        self.device_volume = None
+
+    async def configure(self, fields):
+        settings = self.hub.store.data["settings"]
+        config = {"type": "config", **{k: settings[k] for k in fields}}
+        if "volume" in config:
+            self.volume_request = self.volume_request % 0xffffffff + 1
+            self.device_volume = None
+            config["volume_request"] = self.volume_request
+        await self.ws.send_json(config)
 
     async def sync_cache(self):
         async with self.cache_lock:
@@ -123,7 +130,13 @@ class Peer:
     async def control(self, event):
         kind = event.get("type")
         sid = event.get("sid")
-        if kind == "cache_ack" and self.pending_cache and event.get("sha256") == self.pending_cache:
+        if kind == "volume_state":
+            level, muted = event.get("volume"), event.get("muted")
+            request = event.get("volume_request")
+            if (type(request) is int and request == self.volume_request and request > 0
+                    and type(level) in (float, int) and 0 <= level <= 1 and type(muted) is bool):
+                self.device_volume = {"level": level, "muted": muted}
+        elif kind == "cache_ack" and self.pending_cache and event.get("sha256") == self.pending_cache:
             self.cached = self.pending_cache
             self.cached_profile = self.pending_profile
             self.hub.store.data["devices"][self.device_id]["cached_profile"] = self.cached_profile
@@ -146,7 +159,8 @@ class Peer:
                 return
             self.sid = sid
             self.woke = self.last_active = time.monotonic()
-            self.trial = {"mic_samples": 0, "mic_samples_during_playback": 0, "tool_calls": 0}
+            self.trial = {"mic_samples": 0, "mic_samples_during_playback": 0, "tool_calls": 0,
+                          "delegations": 0, "tools": []}
             self.playing = False
             self.mic = asyncio.Queue(maxsize=400)
             self.task = asyncio.create_task(self.session(sid))
@@ -193,9 +207,18 @@ class Peer:
             if kind == "ready" and self.sid == sid:
                 diagnostics["startup_ms"] = round(1000 * (time.monotonic() - self.woke))
                 self.trial["startup_ms"] = diagnostics["startup_ms"]
+                self.trial["native_timer_available"] = bool(details.get("native_timer_available"))
                 await self.ws.send_json({"type": "ready", "sid": sid})
-            elif kind == "tool":
+            elif kind == "delegated" and self.sid == sid:
+                self.trial["delegations"] += 1
+            elif kind == "tool_selected" and self.sid == sid:
                 self.trial["tool_calls"] += 1
+                self.trial["tools"].append({"name": details["name"], "status": "unconfirmed"})
+                del self.trial["tools"][:-16]
+            elif kind == "tool_result" and self.sid == sid and self.trial["tools"]:
+                # The Live worker executes one call at a time. Cancellation leaves the
+                # selected call unconfirmed, including when HA already received it.
+                self.trial["tools"][-1]["status"] = details["status"]
             elif kind == "usage":
                 diagnostics["usage"] = details
             elif kind == "backend_usage":

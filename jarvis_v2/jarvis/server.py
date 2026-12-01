@@ -38,6 +38,7 @@ class App:
         return {"settings": settings, "voices": VOICES, "has_key": bool(values["settings"]["api_key"]),
                 "host": values["host"], "paired": [v["name"] for v in values["devices"].values()],
                 "device": values["devices"].get(peer.device_id, {}).get("name") if peer else None,
+                "device_volume": peer.device_volume if peer else None,
                 "active": bool(peer and peer.sid), "cache": cache,
                 "cache_loaded": bool(peer and peer.cached and peer.cached == cache.get("sha256")),
                 "rendering": bool(self.render_task and not self.render_task.done()),
@@ -77,8 +78,9 @@ class App:
         updated = checked_settings(old, changes)
         self.store.data["settings"] = updated
         self.store.save()
-        if self.hub.peer and any(old[k] != updated[k] for k in ("volume", "mic_gain")):
-            await self.hub.peer.ws.send_json(self.hub.config())
+        fields = [key for key in ("volume", "mic_gain") if key in changes]
+        if self.hub.peer and fields:
+            await self.hub.peer.configure(fields)
         if updated["api_key"] and any(old[k] != updated[k] for k in ("api_key", "voice", "greeting")):
             self.start_render()
         return web.json_response(self.state())
