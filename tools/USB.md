@@ -1,6 +1,6 @@
 # Voice PE USB commissioning
 
-Use a USB data cable, close other serial monitors, and install `esptool==5.7.0` in the Python environment running these commands. Download all four matching release assets into the same directory. Substitute the actual port and the PE's own Wi-Fi MAC below.
+Use a USB data cable, close other serial monitors, and install `esptool==5.7.0` in the Python environment running these commands. Download all four matching release assets into the same directory. Substitute the actual port and the chip MAC reported by `inspect` below. The running firmware can use a different Wi-Fi MAC.
 
 ```powershell
 python tools/commission.py verify --dist firmware/dist
@@ -16,6 +16,13 @@ To preview NVS compatibility without connecting a board, run `python tools/commi
 `--preserve-nvs` requires identical partition tables, checks the partition checksum and leaves every NVS and NVS-key sector untouched. It verifies each preserved partition on the chip after the write. Wi-Fi and ESPHome pairing can carry over if the firmware versions use compatible settings. For a normal install with Wi-Fi onboarding, omit this flag. A normal factory flash writes the full merged image at offset zero.
 
 ## Connect to Wi-Fi
+
+To reuse existing `wifi_ssid` and `wifi_password` entries, install `PyYAML` and `pyserial` on the local computer. Use the confirmed USB serial number, expected ESPHome device name (without `.local`), and paths to the ESPHome and Home Assistant secrets files. The two paths may point to the same file. You can use an already authenticated network share. The helper checks USB and runtime identity before reading the Wi-Fi settings and sends them directly over USB.
+
+```powershell
+python -m serial.tools.list_ports -v
+python tools/provision_wifi.py --port COM4 --usb-serial "<USB-serial>" --device-name "<ESPHome-device-name>" --secrets "<ESPHome-secrets-path>" --parent-secrets "<HA-secrets-path>"
+```
 
 If the PE needs Wi-Fi, use **Settings → Devices & services → Discovered → Improv via BLE** in Home Assistant with a nearby Bluetooth adapter or active proxy. Approve provisioning with the PE's center button when prompted and enter the Wi-Fi credentials in Home Assistant. The Companion app can also onboard the PE. On Windows, connect the PE over USB, open ESPHome Web in Edge or Chrome, select **Connect**, and use the Wi-Fi configuration action when offered. After the PE joins Wi-Fi, add the discovered ESPHome device in Home Assistant. [Official Voice PE onboarding](https://support.nabucasa.com/hc/en-us/articles/25918770371229-Getting-started-with-Home-Assistant-Voice-Preview-Edition) · [ESPHome Web](https://web.esphome.io/)
 

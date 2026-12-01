@@ -14,6 +14,10 @@ The public app was installed from its repository on the target HAOS system. Its 
 | Check | Result |
 | --- | --- |
 | USB target chip and flash | Verified ESP32-S3, 8 MB PSRAM, 16 MB flash |
+| USB factory install and boot | Installed the 0.1.0 CI factory image after a full backup. Verified the written image and preserved NVS against the board. The running firmware replied to USB Improv with version 0.1.0. |
+| Wi-Fi and Home Assistant identity | Improv confirmed Wi-Fi provisioning from the existing ESPHome secrets. The LAN MAC matched the existing room-assigned registry entry, and the PE's native API answered. The registration retained its Noise key while the newly installed firmware reported an unprovisioned native API. |
+| HAOS app and OpenAI greeting | App 0.1.1 is running on the target HAOS installation. Its verified cache contains the Vesper clip for “Yes sir, how can I help?” Device preload is a separate check. |
+| Candidate artifacts | The [0.1.1 prerelease](https://github.com/dylanhelp-cmyk/Jarvis-V2/releases/tag/v0.1.1) contains the factory and OTA images, manifest, and checksums. The preview manifest served to the PE matched the published release. |
 | Cold wake over ten trials, including words spoken during greeting | Pending on target |
 | Speaker-only echo and normal-volume interruptions | Pending on target |
 | Room light, state restoration and satellite timer | Pending on target |
